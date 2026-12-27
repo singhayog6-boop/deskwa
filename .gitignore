@@ -4,4 +4,6 @@ data/
 .env*
 *.log
 .DS_Store
+test-results/
+playwright-report/
 !.env.example

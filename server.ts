@@ -3,6 +3,7 @@ import express from 'express';
 import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
+import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { db, getSetting, setSetting, getAllSettings, clearBusinessData } from './server/db.ts';
 import {
@@ -53,7 +54,7 @@ import {
 } from './server/metaService.ts';
 import { generateAiReply, processIncomingMessage } from './server/autoReplyService.ts';
 
-const app = express();
+export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 
@@ -1807,7 +1808,7 @@ app.use('/api', (_req, res) => {
 });
 
 // Mount Vite middleware in dev, or serve static dist in production
-async function startServer() {
+export async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   const distPath = path.resolve(process.cwd(), 'dist');
 
@@ -1847,7 +1848,12 @@ async function startServer() {
   });
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+// Start listening only when run directly, so tests can import `app` safely
+const isDirectRun =
+  Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectRun) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

@@ -2,7 +2,10 @@ import Database from 'better-sqlite3';
 import fs from 'fs';
 import path from 'path';
 
-const dataDir = path.resolve(process.cwd(), 'data');
+// Allow tests to use an isolated temporary database directory
+const dataDir = process.env.DESKWA_DATA_DIR
+  ? path.resolve(process.env.DESKWA_DATA_DIR)
+  : path.resolve(process.cwd(), 'data');
 if (!fs.existsSync(dataDir)) {
   fs.mkdirSync(dataDir, { recursive: true });
 }
@@ -238,6 +241,11 @@ export function setSetting(key: string, value: string): void {
   db.prepare(
     'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value'
   ).run(key, value);
+}
+
+// Allows tests to release SQLite handles before removing a temporary data dir
+export function closeDb(): void {
+  db.close();
 }
 
 export function getAllSettings(): Record<string, string> {

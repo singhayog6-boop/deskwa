@@ -12,10 +12,11 @@
 9. Commit after each task with a clear message. **Do not push until Prompt 10.**
 10. Update this file after each task so a new session can continue.
 
-## Current state (baseline commit)
+## Current state (after Prompt 1)
 - Local-only, production real-only DeskWA (Express + better-sqlite3 + React + Vite), Graph API `v27.0`.
-- No sandbox / local test harness / Cloudflare / E2E script in the codebase.
-- Server binds `127.0.0.1` by default; `HOST` and `PORT` env vars supported.
+- No sandbox / local test harness / Cloudflare / legacy E2E script in the codebase.
+- Server binds `127.0.0.1` by default; `HOST`, `PORT`, and `DESKWA_DATA_DIR` configurable.
+- `server.ts` exports `app` and `startServer()`, listening only when run directly.
 - Global Admin PIN protection on all `/api/*` (except bootstrap/unlock), 10-attempt 15-minute lockout, 4-hour session.
 - Meta App Secret required; `X-Hub-Signature-256` HMAC verified on `/webhook` POST using raw body.
 - AI models: `gemini-3.6-flash`, Groq `openai/gpt-oss-120b`, OpenRouter `openrouter/free`.
@@ -24,15 +25,33 @@
 - Webhook idempotency via unique `messages.meta_msg_id`; monotonic status ranking; punctuation-tolerant STOP.
 - IST (`+330 minutes`) daily reset; budget guard on send/resume/retry; Template Sync imports existing Meta templates.
 - Extension popup stats fixed; Node 22+ documented; unused code/routes removed.
-- `.gitignore` excludes `node_modules/`, `dist/`, `data/`, `.env*`.
+- `.gitignore` excludes `node_modules/`, `dist/`, `data/`, `.env*`, `*.log`, `test-results/`, `playwright-report/`.
 
-## Verification completed before baseline (temporary scripts outside repo; not committed)
-- TypeScript `tsc --noEmit`: PASS; `npm run build`: PASS.
-- 32 API security/integrity checks: PASS (PIN, lockout, signature, duplicates, STOP., status ordering, no sample data, history preservation, removed routes).
-- Logic checks: category detection (`shipping` → utility, `PIN code` → authentication), IST midnight boundary: PASS.
-- Real-browser checks: PIN gate/unlock, Asha/Bala draft isolation, mobile Inbox, Setup App Secret field: PASS; 0 console errors, 0 failed requests.
-- Campaign restart recovery: PASS.
-- **Note:** No committed automated test suite exists yet. Each upcoming bug task must add a focused failing-then-passing test (mocked Meta/AI, no secrets printed).
+## Test setup (Prompt 1)
+- `npm test` → `node --import tsx --test tests/api.test.mjs` (11 baseline API tests).
+- `npm run test:e2e` → `npm run build && playwright test` (desktop 1280x800 + mobile 390x844, 6 tests).
+- `tests/helpers.mjs`: temp `DESKWA_DATA_DIR`, `installFetchMock()` blocks and mocks all `graph.facebook.com` and AI provider calls; local test-server traffic only.
+- `tests/e2e-server.mjs`: production-mode server with temp DB + mocked external fetch for Playwright.
+- `server/db.ts` exports `closeDb()` so temp DB handles release cleanly on Windows.
+
+## Verification log
+- Prompt 1 / Task 1 (git baseline): PASS — `.gitignore` covers `node_modules`, `dist`, `data`, `.env*`, `*.log`; baseline commit `fb4b29c`, follow-up `8f7908f`; no push.
+- Prompt 1 / Task 2 (Node & build): PASS — Node `v24.20.0`, npm `11.19.0`, `npm install` OK, `npm run lint` OK, `npm run build` OK, `better-sqlite3` loads.
+- Prompt 1 / Task 3 (test setup): PASS — `npm test` 11/11 pass; `npm run test:e2e` 6/6 pass (desktop + mobile).
+- Prompt 1 / Task 4 (testability refactor): PASS — `DESKWA_DATA_DIR` + exportable `app`/`startServer` without auto-listen; direct `npm run dev` still starts.
+- Prompt 1 / Task 5 (baseline tests):
+  - setup: PASS
+  - webhook verify: PASS
+  - inbound message: PASS
+  - text reply inside 24h: PASS
+  - block outside 24h: PASS
+  - template create/sync/send: PASS
+  - CSV import: PASS
+  - broadcast CSV and tag (no fabricated values): PASS
+  - STOP/START: PASS
+  - keyword rule: PASS
+  - PIN lock: PASS
+  - Reported failures during test authoring: 3 initial `npm test` failures and 4 Playwright failures were all **test-harness/assertion issues** (thread GET clears unread by design, contact name collided with sample fallback, Windows SQLite file-lock cleanup, Vite HMR websocket in dev mode, shared state across Playwright projects, mobile back-button timing). No app bug found; all fixed in test code and re-run passing.
 
 ## Task log
-- Baseline: production hardening pass completed; git initialized; no push.
+- Prompt 1: git baseline, Node/build checks, test harness + Playwright, minimal testability refactor, 11 baseline API tests + 6 e2e tests; no push.
