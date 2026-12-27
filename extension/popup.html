@@ -1,0 +1,66 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DeskWA Companion</title>
+  <style>
+    :root { --green:#128C7E; --green2:#0f7a6e; --bg:#f6f8f7; --text:#1f2d2a; --muted:#6b7c78; --card:#ffffff; --border:#dbe7e4; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; background:var(--bg); color:var(--text); width: 320px; }
+    .header { background: var(--green); color:#fff; padding:14px 16px; display:flex; align-items:center; gap:10px; }
+    .logo { width:28px; height:28px; border-radius:7px; background:#fff; color:var(--green); display:flex; align-items:center; justify-content:center; font-weight:800; font-size:15px; }
+    .header h1 { font-size:15px; margin:0; line-height:1.2; }
+    .header p { margin:2px 0 0; font-size:11px; opacity:.9; }
+    .body { padding:14px; }
+    .status { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); margin-bottom:12px; }
+    .dot { width:9px; height:9px; border-radius:50%; background:#bbb; flex:0 0 auto; }
+    .dot.on { background:#22a06a; box-shadow:0 0 0 3px rgba(34,160,106,.15); }
+    .dot.off { background:#d9534f; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:12px; }
+    .stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .stat .label { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.4px; }
+    .stat .value { font-size:18px; font-weight:700; margin-top:2px; color:var(--text); }
+    .btn { width:100%; border:0; background:var(--green); color:#fff; padding:11px 12px; border-radius:9px; font-size:13px; font-weight:600; cursor:pointer; }
+    .btn:hover { background:var(--green2); }
+    .btn.secondary { background:#fff; color:var(--green); border:1px solid var(--border); margin-top:8px; }
+    .row { display:flex; gap:8px; align-items:center; margin-top:10px; }
+    .row input { flex:1; border:1px solid var(--border); border-radius:7px; padding:8px 9px; font-size:11px; color:var(--text); }
+    .row button { border:1px solid var(--border); background:#fff; color:var(--text); padding:8px 10px; border-radius:7px; font-size:11px; cursor:pointer; }
+    .hint { font-size:10px; color:var(--muted); margin-top:10px; line-height:1.5; }
+    .err { font-size:11px; color:#b23a3a; margin-top:6px; min-height:14px; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="logo">D</div>
+    <div>
+      <h1>DeskWA Companion</h1>
+      <p>WhatsApp Business Dashboard</p>
+    </div>
+  </div>
+  <div class="body">
+    <div class="status"><span id="dot" class="dot"></span><span id="statusText">Checking server...</span></div>
+
+    <div class="card">
+      <div class="stats">
+        <div class="stat"><div class="label">Sent today</div><div class="value" id="sent">-</div></div>
+        <div class="stat"><div class="label">Spend today</div><div class="value" id="spend">-</div></div>
+        <div class="stat"><div class="label">Contacts</div><div class="value" id="contacts">-</div></div>
+        <div class="stat"><div class="label">Pending</div><div class="value" id="pending">-</div></div>
+      </div>
+      <div class="err" id="err"></div>
+    </div>
+
+    <button class="btn" id="openBtn">Open DeskWA Dashboard</button>
+    <button class="btn secondary" id="refreshBtn">Refresh status</button>
+
+    <div class="row">
+      <input id="urlInput" type="text" placeholder="http://localhost:3000" />
+      <button id="saveUrl">Save</button>
+    </div>
+    <div class="hint">Dashboard URL is saved locally. Default is http://localhost:3000. Start DeskWA on your computer first (RUN-DESKWA.bat).</div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

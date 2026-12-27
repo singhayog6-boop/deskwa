@@ -1,0 +1,50 @@
+﻿# DeskWA — WhatsApp Business Dashboard
+
+DeskWA is a local WhatsApp Business dashboard built on the official Meta WhatsApp Cloud API.
+It includes Inbox (live 2-way chat), Templates, Broadcasts, Contacts CRM, Automation (keyword rules + optional AI replies), and rate/budget guardrails. Operates in real Meta Cloud API mode only (Graph API v27.0).
+
+## What was cleaned
+- Removed Google AI Studio artifacts (`.aistudio/`, `metadata.json`, AI Studio README/env).
+- Removed unused `@google/genai` dependency; Gemini AI replies now use the public REST API (optional).
+- No mock/demo business data is shipped. The app starts blank.
+
+## Run (Windows)
+1. Install Node.js 22+ (required by `better-sqlite3`).
+2. Install deps:
+   ```bash
+   npm install
+   ```
+3. Start the app:
+   ```bash
+   npm run dev
+   ```
+4. Open http://localhost:3000
+
+Or double-click `RUN-DESKWA.bat` (installs deps on first run, then starts and opens the browser).
+
+
+## Desktop app shortcut
+- Run `desktop/create-desktop-shortcut.ps1` (right click -> Run with PowerShell) to place a "DeskWA" shortcut on your Desktop.
+- The shortcut launches the local server and opens the dashboard.
+
+## Chrome extension (companion)
+A lightweight Manifest V3 extension lives in `extension/`.
+1. Open `chrome://extensions` (or Edge `edge://extensions`).
+2. Enable **Developer mode**.
+3. Click **Load unpacked** and select the `extension/` folder.
+4. Pin "DeskWA Companion" — it gives one-click open + live server status.
+
+## Modes
+- **Live (real mode only)**: connect your real Meta WhatsApp Cloud API credentials in Setup/Settings, set the webhook to `/webhook`.
+
+## Security
+- Server binds to `127.0.0.1` by default (`HOST` and `PORT` env vars override). Do not expose it to the internet without an Admin PIN and Meta App Secret.
+- Admin PIN (4–8 digits) protects **all** dashboard API endpoints, not just Settings. Sessions expire after 4 hours; 10 wrong attempts trigger a 15-minute lockout.
+- Meta App Secret is required to verify `X-Hub-Signature-256` on every incoming `/webhook` POST — unsigned or forged events are rejected.
+
+## Project layout
+- `server.ts` — Express API + Vite dev middleware / static serve
+- `server/` — db, meta, automation, rate, phone, security services
+- `src/` — React UI
+- `desktop/` — Windows launcher + desktop shortcut creator
+- `extension/` — Chrome/Edge companion extension
