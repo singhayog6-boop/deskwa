@@ -1,11 +1,7 @@
 ﻿node_modules/
 dist/
 data/
-.env
-.env.local
+.env*
 *.log
 .DS_Store
-
-.dev.vars*
-!.dev.vars.example
 !.env.example
