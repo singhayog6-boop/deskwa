@@ -29,6 +29,8 @@ interface PreviewSummary {
   invalidCount: number;
   duplicateCount: number;
   optOutSkipped: number;
+  missingValueCount: number;
+  missingValueReasons: string[];
   finalCount: number;
   estTotalInr: number;
   budgetGuard: {
@@ -58,6 +60,8 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
   const [phoneCol, setPhoneCol] = useState('');
   const [nameCol, setNameCol] = useState('');
   const [varMap, setVarMap] = useState<Record<string, string>>({});
+  const [tagVarMap, setTagVarMap] = useState<Record<string, string>>({});
+  const [tagFixedValues, setTagFixedValues] = useState<Record<string, string>>({});
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Pre-send safety modal
@@ -105,6 +109,21 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
   }, [campaigns, onRefreshBootstrap]);
 
   const chosenTemplate = templates.find((t) => String(t.id) === selectedTemplateId);
+
+  const tagVariableMap: Record<string, string> = {};
+  const tagVarsReady = (chosenTemplate?.variable_map || []).every((v) => {
+    const mode = tagVarMap[v.label] || '';
+    if (mode === 'contact_name') {
+      tagVariableMap[v.label] = 'contact_name';
+      return true;
+    }
+    if (mode === 'fixed') {
+      const value = (tagFixedValues[v.label] || '').trim();
+      tagVariableMap[v.label] = value;
+      return Boolean(value);
+    }
+    return false;
+  });
 
   async function parseCsvForMapping(text: string, tplId: string) {
     if (!text.trim()) {
@@ -173,6 +192,7 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
           nameColumn: nameCol,
           variableColumnMap: varMap,
           tag: selectedTag,
+          tagVariableMap: source === 'tag' ? tagVariableMap : undefined,
         }),
       });
       setPreview(res);
@@ -198,6 +218,7 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
           nameColumn: nameCol,
           variableColumnMap: varMap,
           tag: selectedTag,
+          tagVariableMap: source === 'tag' ? tagVariableMap : undefined,
         }),
       });
       notify(res.message || 'Broadcast launched.', 'success');
@@ -375,7 +396,7 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
                         onChange={(e) => setVarMap((prev) => ({ ...prev, [v.label]: e.target.value }))}
                         className="w-full px-2.5 py-1.5 rounded-lg bg-[#0B141A] border border-[#233138] text-xs text-[#E9EDEF]"
                       >
-                        <option value="">Use sample ({v.sample})</option>
+                        <option value="">Select CSV column</option>
                         {csvHeaders.map((h) => (
                           <option key={h} value={h}>
                             {h}
@@ -402,6 +423,45 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
                   </option>
                 ))}
               </select>
+              {(chosenTemplate?.variable_map || []).length > 0 && (
+                <div className="mt-4 space-y-3">
+                  <p className="text-[11px] text-[#8696A0]">
+                    Map every template variable to the contact name or a fixed value before sending.
+                  </p>
+                  {chosenTemplate.variable_map.map((v) => {
+                    const mode = tagVarMap[v.label] || '';
+                    return (
+                      <div key={v.index}>
+                        <label className="block text-[11px] text-[#00C49A] mb-1">
+                          Template Field: {v.label}
+                        </label>
+                        <div className="flex flex-wrap gap-2">
+                          <select
+                            value={mode}
+                            onChange={(e) => setTagVarMap((prev) => ({ ...prev, [v.label]: e.target.value }))}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#0B141A] border border-[#233138] text-xs text-[#E9EDEF]"
+                          >
+                            <option value="">Choose mapping...</option>
+                            <option value="contact_name">Contact name</option>
+                            <option value="fixed">Fixed value</option>
+                          </select>
+                          {mode === 'fixed' && (
+                            <input
+                              type="text"
+                              value={tagFixedValues[v.label] || ''}
+                              onChange={(e) =>
+                                setTagFixedValues((prev) => ({ ...prev, [v.label]: e.target.value }))
+                              }
+                              placeholder="Enter one real value for all recipients"
+                              className="flex-1 min-w-[160px] px-2.5 py-1.5 rounded-lg bg-[#0B141A] border border-[#233138] text-xs text-[#E9EDEF]"
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -410,7 +470,12 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
           <button
             type="button"
             onClick={handleReviewAndSend}
-            disabled={previewing || templates.length === 0}
+            disabled={
+              previewing ||
+              templates.length === 0 ||
+              (source === 'csv' && !csvText.trim()) ||
+              (source === 'tag' && !tagVarsReady)
+            }
             className="px-5 py-2.5 rounded-lg bg-[#00A884] hover:bg-[#00C49A] text-sm font-semibold text-[#0B141A] whitespace-nowrap cursor-pointer disabled:opacity-50"
           >
             {previewing ? 'Checking numbers & cost...' : 'Review Cost & Send'}
@@ -578,6 +643,20 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
                 <span className="text-[#8696A0]">Opt-out (STOP) numbers skipped</span>
                 <span className="font-mono tabular-nums text-[#E9EDEF]">{preview.optOutSkipped}</span>
               </div>
+              <div className="flex justify-between py-2">
+                <span className="text-[#8696A0]">Rows skipped (missing required values)</span>
+                <span className="font-mono tabular-nums text-[#E9EDEF]">{preview.missingValueCount}</span>
+              </div>
+              {preview.missingValueReasons.length > 0 && (
+                <div className="py-2">
+                  <p className="text-[11px] text-[#D99B26] mb-1">Skip reasons</p>
+                  <ul className="space-y-1 text-[11px] text-[#8696A0]">
+                    {preview.missingValueReasons.slice(0, 8).map((reason, idx) => (
+                      <li key={idx}>{reason}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               <div className="flex justify-between py-2">
                 <span className="text-[#8696A0]">
                   Rate per message (incl. {preview.gstPercent}% GST)

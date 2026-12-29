@@ -55,3 +55,9 @@
 
 ## Task log
 - Prompt 1: git baseline, Node/build checks, test harness + Playwright, minimal testability refactor, 11 baseline API tests + 6 e2e tests; no push.
+- Prompt 2 (A + B):
+  - **A (InboxView wrong-contact send):** confirmed prior per-contact draft fix already covered slow loads, but failed thread load left stale `thread` visible while `selectedPhone` changed → send could target a non-displayed contact. Fixed by clearing `thread` on selection change and on load failure, guarding both send handlers and Send Template disabled state on `thread.contact.phone === selectedPhone`, and sending to `thread.contact.phone`. Also fixed mobile Back re-select race (sync `selectedPhoneRef`, `userClearedSelectionRef`).
+  - **B (sample/fake broadcast values):** confirmed missing CSV values were sent empty, tag broadcasts had no variable mapping, inbox template sends accepted empty variables. Fixed `prepareBroadcastRecipients` to skip incomplete CSV rows with `missingValueCount` + `missingValueReasons` shown in preview, require `tagVariableMap` (`contact_name` or fixed value) for tag broadcasts, reject empty template variables in `/api/inbox/:phone/send`, and remove CSV "Use sample" option. Added UI mapping gates + preview reason display + Inbox Send Template disabled until all variables filled.
+  - Failing-first evidence: 3 API tests + 2 e2e tests failed before fixes; all pass after.
+  - Verification: `npm test` 14/14 PASS; `npm run test:e2e` 10/10 PASS (desktop + mobile); `npm run lint` PASS.
+  - Commit: Prompt 2 fixes; no push.

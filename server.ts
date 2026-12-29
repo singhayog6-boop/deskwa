@@ -1185,14 +1185,21 @@ app.post('/api/inbox/:phone/send', async (req, res) => {
   // Case A: Template send (allowed anytime, required after 24h)
   if (templateId) {
     const tpl = db.prepare('SELECT * FROM templates WHERE id = ?').get(Number(templateId)) as
-      | { id: number; name: string; meta_body: string; language: string; category: string; status: string }
+      | { id: number; name: string; meta_body: string; variable_map: string; language: string; category: string; status: string }
       | undefined;
     if (!tpl || tpl.status !== 'APPROVED') {
       res.status(400).json({ error: 'Select an Approved Template to message outside the 24-hour window.' });
       return;
     }
 
+    let tplVars: TemplateVariableItem[] = [];
+    try { tplVars = JSON.parse(tpl.variable_map || '[]'); } catch { tplVars = []; }
     const vars = Array.isArray(variableValues) ? variableValues : [];
+    const missingVars = tplVars.filter((_v, idx) => !String(vars[idx] ?? '').trim()).map((v) => v.label);
+    if (missingVars.length > 0) {
+      res.status(400).json({ error: `Fill every template variable before sending: ${missingVars.join(', ')}.` });
+      return;
+    }
     const rendered = renderTemplateWithValues(tpl.meta_body, vars);
     const sendRes = await sendTemplateMessage({
       toPhone: phone,
@@ -1349,6 +1356,7 @@ function prepareBroadcastRecipients(body: {
   nameColumn?: string;
   variableColumnMap?: Record<string, string>;
   tag?: string;
+  tagVariableMap?: Record<string, string>;
 }) {
   const tpl = db.prepare('SELECT * FROM templates WHERE id = ?').get(Number(body.templateId)) as
     | {
@@ -1380,6 +1388,8 @@ function prepareBroadcastRecipients(body: {
   let invalidCount = 0;
   let duplicateCount = 0;
   let optOutSkipped = 0;
+  let missingValueCount = 0;
+  const missingValueReasons: string[] = [];
   const seen = new Set<string>();
   const finalRecipients: Array<{ phone: string; name: string; variables: string[] }> = [];
 
@@ -1410,11 +1420,17 @@ function prepareBroadcastRecipients(body: {
       const variables = tplVars.map((v) => {
         const mappedHeader = colMap[v.label] || autoMapVariableColumn(v.label, parsed.headers);
         const val = mappedHeader ? (row[mappedHeader] || '').trim() : '';
-        // Never fabricate values: use real CSV data only (empty when missing)
         if (val) return val;
         if (v.label.toLowerCase().includes('name') && nameVal) return nameVal;
         return '';
       });
+
+      const missingLabels = tplVars.filter((_v, idx) => !variables[idx]).map((v) => v.label);
+      if (missingLabels.length > 0) {
+        missingValueCount++;
+        missingValueReasons.push(`Row ${totalUploaded}: missing ${missingLabels.join(', ')}`);
+        continue;
+      }
 
       finalRecipients.push({ phone: cleaned.normalized, name: nameVal, variables });
     }
@@ -1438,6 +1454,18 @@ function prepareBroadcastRecipients(body: {
               .includes(tagFilter.toLowerCase())
           );
 
+    // Every variable must be explicitly mapped to the contact name or a fixed value
+    const tagMap = body.tagVariableMap || {};
+    const unmapped = tplVars.filter((v) => {
+      const value = String(tagMap[v.label] || '').trim();
+      return !value || (value !== 'contact_name' && !value.trim());
+    });
+    if (unmapped.length > 0) {
+      return {
+        error: `Map every template variable (${unmapped.map((v) => v.label).join(', ')}) to Contact name or a fixed value before sending.`,
+      };
+    }
+
     totalUploaded = matching.length;
     for (const c of matching) {
       if (seen.has(c.phone)) {
@@ -1450,10 +1478,15 @@ function prepareBroadcastRecipients(body: {
         continue;
       }
       const variables = tplVars.map((v) => {
-        // Never fabricate values for tag-based broadcasts
-        if (v.label.toLowerCase().includes('name')) return c.name || '';
-        return '';
+        const mapped = String(tagMap[v.label] || '').trim();
+        return mapped === 'contact_name' ? (c.name || '').trim() : mapped;
       });
+      const missingLabels = tplVars.filter((_v, idx) => !variables[idx]).map((v) => v.label);
+      if (missingLabels.length > 0) {
+        missingValueCount++;
+        missingValueReasons.push(`Contact without name: missing ${missingLabels.join(', ')}`);
+        continue;
+      }
       finalRecipients.push({ phone: c.phone, name: c.name || '', variables });
     }
   }
@@ -1469,6 +1502,8 @@ function prepareBroadcastRecipients(body: {
     invalidCount,
     duplicateCount,
     optOutSkipped,
+    missingValueCount,
+    missingValueReasons,
     finalCount: finalRecipients.length,
     estTotalInr,
     budgetGuard,
@@ -1492,6 +1527,8 @@ app.post('/api/broadcast/preview', (req, res) => {
     invalidCount: prep.invalidCount,
     duplicateCount: prep.duplicateCount,
     optOutSkipped: prep.optOutSkipped,
+    missingValueCount: prep.missingValueCount,
+    missingValueReasons: prep.missingValueReasons,
     finalCount: prep.finalCount,
     estTotalInr: prep.estTotalInr,
     budgetGuard: prep.budgetGuard,

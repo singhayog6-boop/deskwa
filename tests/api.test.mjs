@@ -167,7 +167,7 @@ test('broadcast CSV and tag without fabricated values', async () => {
   const csvBody = {
     templateId: tpl.id,
     source: 'csv',
-    csvText: 'Phone,Name,Order No.,Amount\n919000000003,CSV Customer,,\n',
+    csvText: 'Phone,Name,Order No.,Amount\n919000000003,CSV Buyer,ORD-CSV-3,600\n',
   };
   const preview = await env.api('POST', '/api/broadcast/preview', csvBody, authToken);
   assert.equal(preview.status, 200);
@@ -181,13 +181,19 @@ test('broadcast CSV and tag without fabricated values', async () => {
   assert.ok(!/ORD-001|500|DD MMM/.test(csvRecipients[0].variables_json));
   assert.equal(csvRecipients[0].status, 'sent');
 
+  const tplRow = db.prepare('SELECT variable_map FROM templates WHERE id = ?').get(tpl.id);
+  const tagVariableMap = {};
+  for (const v of JSON.parse(tplRow.variable_map || '[]')) {
+    tagVariableMap[v.label] = v.label.toLowerCase().includes('name') ? 'contact_name' : 'ORD-TAG-1';
+  }
   const tagSend = await env.api('POST', '/api/broadcast/send', {
     templateId: tpl.id,
     source: 'tag',
     tag: 'VIP',
+    tagVariableMap,
     name: 'Tag Campaign',
   }, authToken);
-  assert.equal(tagSend.status, 200);
+  assert.equal(tagSend.status, 200, tagSend.json.error || '');
   await new Promise((r) => setTimeout(r, 400));
   const tagRecipients = db.prepare('SELECT variables_json, status FROM campaign_recipients WHERE campaign_id = ?')
     .all(tagSend.json.campaignId);
@@ -242,4 +248,107 @@ test('PIN lock protects entire API', async () => {
   assert.equal(removed.status, 200);
   assert.equal((await env.api('GET', '/api/contacts')).status, 200);
   assert.ok(session);
+});
+
+// Prompt 2B: never send sample values, skip incomplete CSV rows, require tag mappings
+test('Prompt 2B: CSV broadcast skips rows with missing required variables and reports reason', async () => {
+  const created = await env.api('POST', '/api/templates', {
+    displayName: 'Order Ready With Vars',
+    displayText: 'Hi {{Name}}, order {{Order No.}} for {{Amount}} on {{Date}} is ready.',
+    category: 'utility',
+    language: 'en_US',
+  }, authToken);
+  assert.equal(created.status, 200);
+  const tplId = created.json.id;
+
+  const csv = [
+    'Phone,Name,Order No.,Amount,Date',
+    '919000000011,Real Buyer,ORD-REAL,750,29 Dec',
+    '919000000012,Missing Fields,,,',
+  ].join('\n');
+
+  const preview = await env.api('POST', '/api/broadcast/preview', {
+    templateId: tplId,
+    source: 'csv',
+    csvText: csv,
+  }, authToken);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.json.finalCount, 1);
+  assert.equal(preview.json.missingValueCount, 1);
+  assert.ok(preview.json.missingValueReasons.some((r) => /Order No\.|Amount|Date/.test(r)));
+
+  const send = await env.api('POST', '/api/broadcast/send', {
+    templateId: tplId,
+    source: 'csv',
+    csvText: csv,
+    name: 'CSV Missing Vars Campaign',
+  }, authToken);
+  assert.equal(send.status, 200);
+  await new Promise((r) => setTimeout(r, 400));
+  const recs = db.prepare('SELECT phone, variables_json FROM campaign_recipients WHERE campaign_id = ?')
+    .all(send.json.campaignId);
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].phone, '919000000011');
+  assert.equal(recs[0].variables_json, JSON.stringify(['Real Buyer', 'ORD-REAL', '750', '29 Dec']));
+});
+
+test('Prompt 2B: tag broadcast blocks until all variables are mapped, then uses real values', async () => {
+  const tpl = db.prepare("SELECT id FROM templates WHERE display_name = 'Order Ready With Vars'").get();
+  assert.ok(tpl);
+  db.prepare("INSERT OR IGNORE INTO contacts (phone, name, tags, is_blocked, unread_count, created_at) VALUES ('919000000021','Tag Buyer','TagTest',0,0,?)")
+    .run(new Date().toISOString());
+
+  const missing = await env.api('POST', '/api/broadcast/preview', {
+    templateId: tpl.id,
+    source: 'tag',
+    tag: 'TagTest',
+  }, authToken);
+  assert.equal(missing.status, 400, 'incomplete tag mapping must be blocked');
+
+  const partial = await env.api('POST', '/api/broadcast/preview', {
+    templateId: tpl.id,
+    source: 'tag',
+    tag: 'TagTest',
+    tagVariableMap: { Name: 'contact_name' },
+  }, authToken);
+  assert.equal(partial.status, 400, 'partial tag mapping must be blocked');
+
+  const tagVariableMap = {
+    Name: 'contact_name',
+    'Order No.': 'ORD-LIVE-21',
+    Amount: '1200',
+    Date: 'Today',
+  };
+  const preview = await env.api('POST', '/api/broadcast/preview', {
+    templateId: tpl.id,
+    source: 'tag',
+    tag: 'TagTest',
+    tagVariableMap,
+  }, authToken);
+  assert.equal(preview.status, 200);
+  assert.equal(preview.json.finalCount, 1);
+
+  const send = await env.api('POST', '/api/broadcast/send', {
+    templateId: tpl.id,
+    source: 'tag',
+    tag: 'TagTest',
+    tagVariableMap,
+    name: 'Tag Mapped Campaign',
+  }, authToken);
+  assert.equal(send.status, 200);
+  await new Promise((r) => setTimeout(r, 400));
+  const recs = db.prepare('SELECT variables_json FROM campaign_recipients WHERE campaign_id = ?')
+    .all(send.json.campaignId);
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].variables_json, JSON.stringify(['Tag Buyer', 'ORD-LIVE-21', '1200', 'Today']));
+});
+
+test('Prompt 2B: inbox template send rejects missing variable values', async () => {
+  const tpl = db.prepare("SELECT id FROM templates WHERE display_name = 'Order Ready With Vars'").get();
+  const r = await env.api('POST', `/api/inbox/${PHONE}/send`, {
+    templateId: tpl.id,
+    variableValues: ['Asha', '', '750', ''],
+  }, authToken);
+  assert.equal(r.status, 400);
+  assert.match(r.json.error, /variable/i);
 });

@@ -96,6 +96,7 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
   const selectedPhoneRef = useRef(selectedPhone);
   const threadPhoneRef = useRef<string>('');
   const contactsLoadedRef = useRef(false);
+  const userClearedSelectionRef = useRef(false);
 
   useEffect(() => { notifyRef.current = notify; }, [notify]);
   useEffect(() => { onUnreadChangeRef.current = onUnreadChange; }, [onUnreadChange]);
@@ -109,7 +110,8 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
       if (filter !== 'all') qs.set('filter', filter);
       const res = await apiFetch<{ contacts: ContactRow[] }>(`/api/contacts?${qs.toString()}`);
       setContacts(res.contacts);
-      if (!selectedPhoneRef.current && res.contacts.length > 0) {
+      if (!selectedPhoneRef.current && !userClearedSelectionRef.current && res.contacts.length > 0) {
+        selectedPhoneRef.current = res.contacts[0].phone;
         setSelectedPhone(res.contacts[0].phone);
       }
     } catch {
@@ -137,6 +139,8 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
       if (!quiet) onUnreadChangeRef.current();
     } catch (err) {
       if (!quiet) {
+        // Clear stale thread so no send can target a contact other than the one shown
+        if (selectedPhoneRef.current === phone) setThread(null);
         notifyRef.current(err instanceof Error ? err.message : 'Could not load conversation.', 'error');
       }
     } finally {
@@ -166,7 +170,11 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
 
   useEffect(() => {
     if (selectedPhone) {
-      void loadThread(selectedPhone, { forceLoading: threadPhoneRef.current !== selectedPhone });
+      // Never render the previous contact's thread while switching
+      setThread(null);
+      void loadThread(selectedPhone, { forceLoading: true });
+    } else {
+      setThread(null);
     }
   }, [selectedPhone, loadThread]);
 
@@ -202,15 +210,17 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
 
   async function handleSendText(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedPhone || !draftText.trim()) return;
+    // Only send to the contact whose thread is actually shown
+    if (!selectedPhone || thread?.contact.phone !== selectedPhone || !draftText.trim()) return;
+    const targetPhone = thread.contact.phone;
     setSending(true);
     try {
-      await apiFetch(`/api/inbox/${selectedPhone}/send`, {
+      await apiFetch(`/api/inbox/${targetPhone}/send`, {
         method: 'POST',
         body: JSON.stringify({ body: draftText.trim() }),
       });
-      clearDraft(selectedPhone);
-      await loadThread(selectedPhone, { quiet: true });
+      clearDraft(targetPhone);
+      await loadThread(targetPhone, { quiet: true });
       await loadContacts();
       onUnreadChange();
     } catch (err) {
@@ -222,19 +232,27 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
 
   async function handleSendTemplate(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedPhone || !selectedTemplateId) return;
+    // Only send to the contact whose thread is actually shown, and only with all variables filled
+    if (
+      !selectedPhone ||
+      thread?.contact.phone !== selectedPhone ||
+      !selectedTemplateId ||
+      templateVars.length !== (chosenTemplate?.variable_map.length ?? 0) ||
+      templateVars.some((v) => !String(v ?? '').trim())
+    ) return;
+    const targetPhone = thread.contact.phone;
     setSending(true);
     try {
-      await apiFetch(`/api/inbox/${selectedPhone}/send`, {
+      await apiFetch(`/api/inbox/${targetPhone}/send`, {
         method: 'POST',
         body: JSON.stringify({
           templateId: Number(selectedTemplateId),
           variableValues: templateVars,
         }),
       });
-      clearTemplateState(selectedPhone);
+      clearTemplateState(targetPhone);
       notify('Template message sent.', 'success');
-      await loadThread(selectedPhone, { quiet: true });
+      await loadThread(targetPhone, { quiet: true });
       await loadContacts();
       onUnreadChange();
     } catch (err) {
@@ -322,7 +340,11 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
                 <button
                   key={c.id}
                   type="button"
-                  onClick={() => setSelectedPhone(c.phone)}
+                  onClick={() => {
+                    userClearedSelectionRef.current = false;
+                    selectedPhoneRef.current = c.phone;
+                    setSelectedPhone(c.phone);
+                  }}
                   className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer ${
                     active ? 'bg-[#202C33]' : 'hover:bg-[#162228]'
                   }`}
@@ -374,7 +396,11 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
-                  onClick={() => setSelectedPhone('')}
+                  onClick={() => {
+                    userClearedSelectionRef.current = true;
+                    selectedPhoneRef.current = '';
+                    setSelectedPhone('');
+                  }}
                   className="lg:hidden p-1.5 rounded-lg text-[#8696A0] hover:text-[#E9EDEF] hover:bg-[#202C33] cursor-pointer"
                   aria-label="Back to conversations"
                 >
@@ -563,7 +589,14 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
                   </select>
                   <button
                     type="submit"
-                    disabled={sending || !selectedTemplateId}
+                    disabled={
+                      sending ||
+                      !selectedTemplateId ||
+                      thread?.contact.phone !== selectedPhone ||
+                      (chosenTemplate?.variable_map.length ?? 0) > 0 &&
+                        (templateVars.length !== chosenTemplate?.variable_map.length ||
+                          templateVars.some((v) => !String(v ?? '').trim()))
+                    }
                     className="px-4 py-2.5 rounded-lg bg-[#00A884] hover:bg-[#00C49A] text-sm font-semibold text-[#0B141A] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
                   >
                     {sending ? 'Sending...' : 'Send Template'}
