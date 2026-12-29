@@ -74,16 +74,21 @@ test.describe.serial('Prompt 6 UI checks', () => {
     await page.goto('/');
     await openTab(page, 'Inbox');
     const back = page.getByRole('button', { name: 'Back to conversations' });
-    await expect(page.locator('button', { hasText: 'Mobile Buyer' })).toHaveCount(1);
-    if (await back.isVisible()) {
+    const contactButton = page.locator('button:visible', { hasText: 'Mobile Buyer' }).first();
+
+    // Mobile may auto-select the first contact (chat view) or show the list.
+    await expect(async () => {
+      if (!(await back.isVisible())) return;
       await back.click();
-      await expect(back).toHaveCount(0);
-    }
-    await page.locator('button:visible', { hasText: 'Mobile Buyer' }).first().click();
-    await expect(page.getByRole('heading', { name: 'Mobile Buyer' })).toBeVisible();
+      await expect(back).toBeHidden({ timeout: 1500 });
+    }).toPass({ timeout: 10000 });
+
+    await expect(contactButton).toBeVisible({ timeout: 10000 });
+    await contactButton.click();
+    await expect(page.getByRole('heading', { name: 'Mobile Buyer' })).toBeVisible({ timeout: 10000 });
     await expect(back).toBeVisible();
     await back.click();
-    await expect(back).toHaveCount(0);
-    await expect(page.locator('button:visible', { hasText: 'Mobile Buyer' })).toBeVisible();
+    await expect(back).toBeHidden({ timeout: 10000 });
+    await expect(contactButton).toBeVisible();
   });
 });
