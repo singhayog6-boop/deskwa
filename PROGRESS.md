@@ -72,3 +72,9 @@
   - Fixes: `server/aiModels.ts` central defaults; `ai_model` saved via `/api/automation/ai` and exposed in `/api/automation`; model input in Automation UI; real provider error strings surfaced from AI/Meta and `[AI auto-reply]` failures logged; authentication category removed from composer/UI/server (clear error pointing to Meta Business Manager + Template Sync).
   - Verification: `npm test` 25/25 PASS; `npm run test:e2e` 19 PASS + 1 desktop-only skip; `npm run lint` PASS.
   - Commit: Prompt 4 fixes; no push.
+- Prompt 5 (restart safety, history preservation, webhook idempotency, monotonicity, opt-out, budget):
+  - Failing-first: `tests/prompt5.test.mjs` 5/6 tests failed before fixes (in-flight→unknown, block template delete, Hindi danda opt-out, + 2 test-harness issues); duplicate idempotency, status monotonicity, zero failed cost, resume/retry budget guard already passed.
+  - Fixes: claim recipient as `sending` before Meta call; startup recovery marks `sending` → `unknown` for manual review and resumes only `pending`, never resending in-flight; `/api/campaigns` exposes `unknown_count` shown in BroadcastView; block template delete when campaign history exists (409); Devanagari danda `।`/`॥` stripped in opt-out normalization.
+  - Test-only: `tests/child-mock.mjs` preloads fetch mock for child-process restart test with distinct ID prefix; no real Meta/AI calls.
+  - Verification: `npm test` 31/31 PASS; `npm run test:e2e` 19 PASS + 1 desktop-only skip (one transient setup flake seen once, clean rerun passed); `npm run lint` PASS.
+  - Commit: Prompt 5 fixes; no push.

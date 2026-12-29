@@ -30,6 +30,7 @@ export interface CampaignRow {
   delivered_count: number;
   read_count: number;
   failed_count: number;
+  unknown_count?: number;
   skipped_optout_count: number;
   skipped_duplicate_count: number;
   skipped_invalid_count: number;

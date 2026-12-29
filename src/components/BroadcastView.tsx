@@ -580,6 +580,11 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
                     <span className={c.failed_count > 0 ? 'text-[#E05252]' : 'text-[#667781]'}>
                       Failed: {c.failed_count}
                     </span>
+                    {(c.unknown_count || 0) > 0 && (
+                      <span className="text-[#D99B26]">
+                        Unknown: {c.unknown_count} (review in Meta Manager)
+                      </span>
+                    )}
                     {(c.skipped_optout_count > 0 || c.skipped_duplicate_count > 0) && (
                       <span className="text-[#667781]">
                         Cleaned: {c.skipped_duplicate_count} dup · {c.skipped_optout_count} opted out

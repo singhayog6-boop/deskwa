@@ -11,7 +11,7 @@ function normalizeCommand(text: string): string {
   return String(text || '')
     .toLowerCase()
     .trim()
-    .replace(/[.!?,;:'"()\-–—]+/g, ' ')
+    .replace(/[.!?,;:'"()\-–—।॥]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

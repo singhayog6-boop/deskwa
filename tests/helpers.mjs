@@ -8,7 +8,7 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 export const SERVER_URL = `file://${path.join(ROOT, 'server.ts').replace(/\\/g, '/')}`;
 export const SERVER_DB_URL = `file://${path.join(ROOT, 'server/db.ts').replace(/\\/g, '/')}`;
 
-export function installFetchMock() {
+export function installFetchMock(prefix = '') {
   const realFetch = global.fetch;
   const state = {
     calls: [],
@@ -33,7 +33,7 @@ export function installFetchMock() {
       let body = {};
       try { body = JSON.parse(String(init.body || '{}')); } catch { body = {}; }
       if (method === 'POST' && url.endsWith('/messages')) {
-        return jsonResponse({ messages: [{ id: `wamid.mock_${++state.msgCounter}` }] });
+        return jsonResponse({ messages: [{ id: `wamid.${prefix}mock_${++state.msgCounter}` }] });
       }
       if (method === 'POST' && url.endsWith('/message_templates')) {
         return jsonResponse({ id: `mocktpl_${++state.tplCounter}`, status: 'APPROVED' });
@@ -121,7 +121,11 @@ export async function createTestServer(opts = {}) {
     const { closeDb } = await import(SERVER_DB_URL);
     closeDb();
     mock.restore();
-    fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    try {
+      fs.rmSync(dataDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+    } catch {
+      // Windows may briefly keep a handle on temp SQLite WAL files
+    }
   }
 
   return { base, api, signedWebhook, mock, close, dataDir };

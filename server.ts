@@ -276,6 +276,13 @@ async function runCampaignWorker(campaignId: number): Promise<void> {
         continue;
       }
 
+      // Claim the recipient before calling Meta so a crash mid-send can be
+      // identified as "unknown" on restart instead of being sent twice.
+      const claim = db
+        .prepare("UPDATE campaign_recipients SET status = 'sending', updated_at = ? WHERE id = ? AND status = 'pending'")
+        .run(new Date().toISOString(), recipient.id);
+      if (claim.changes === 0) continue;
+
       const sendRes = await sendTemplateMessage({
         toPhone: recipient.phone,
         templateName: tpl.name,
@@ -934,6 +941,15 @@ app.delete('/api/templates/:id', (req, res) => {
     res.status(400).json({ error: 'Invalid template ID.' });
     return;
   }
+  const history = db
+    .prepare('SELECT COUNT(*) as cnt FROM campaigns WHERE template_id = ?')
+    .get(id) as { cnt: number };
+  if (history.cnt > 0) {
+    res.status(409).json({
+      error: 'Cannot delete a template used in broadcast history. History is preserved; create a new template instead.',
+    });
+    return;
+  }
   const result = db.prepare('DELETE FROM templates WHERE id = ?').run(id);
   if (result.changes === 0) {
     res.status(404).json({ error: 'Template not found.' });
@@ -1327,7 +1343,8 @@ app.get('/api/campaigns', (_req, res) => {
   const rows = db
     .prepare(
       `SELECT c.*, COALESCE(c.template_name, t.display_name, '') as template_name,
-              COALESCE(c.template_category, t.category, '') as template_category
+              COALESCE(c.template_category, t.category, '') as template_category,
+              (SELECT COUNT(*) FROM campaign_recipients r WHERE r.campaign_id = c.id AND r.status = 'unknown') as unknown_count
        FROM campaigns c
        LEFT JOIN templates t ON t.id = c.template_id
        ORDER BY c.created_at DESC`
@@ -1922,6 +1939,16 @@ export async function startServer() {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   }
+
+  // Any recipient claimed as "sending" may already have reached Meta before a
+  // crash: mark as unknown for manual review rather than resending.
+  db.prepare(
+    `UPDATE campaign_recipients
+     SET status = 'unknown',
+         error_reason = 'Interrupted during send by server restart - verify in Meta Manager before retrying.',
+         updated_at = ?
+     WHERE status = 'sending'`
+  ).run(new Date().toISOString());
 
   // Resume campaigns left in "running" state across a server restart
   const stuckCampaigns = db
