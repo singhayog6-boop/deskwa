@@ -15,6 +15,8 @@ export function installFetchMock() {
     templates: [],
     msgCounter: 0,
     tplCounter: 0,
+    failAiWith: null,
+    failGraphWith: null,
   };
 
   global.fetch = async (input, init = {}) => {
@@ -27,6 +29,7 @@ export function installFetchMock() {
       return realFetch(input, init);
     }
     if (url.includes('graph.facebook.com')) {
+      if (state.failGraphWith) return jsonResponse(state.failGraphWith, 400);
       let body = {};
       try { body = JSON.parse(String(init.body || '{}')); } catch { body = {}; }
       if (method === 'POST' && url.endsWith('/messages')) {
@@ -44,9 +47,11 @@ export function installFetchMock() {
       return jsonResponse({ error: { message: 'Unexpected mocked Graph request', code: 100 } }, 400);
     }
     if (url.includes('generativelanguage.googleapis.com')) {
+      if (state.failAiWith) return jsonResponse(state.failAiWith, 400);
       return jsonResponse({ candidates: [{ content: { parts: [{ text: 'Mock Gemini reply' }] } }] });
     }
     if (url.includes('api.groq.com') || url.includes('openrouter.ai')) {
+      if (state.failAiWith) return jsonResponse(state.failAiWith, 400);
       return jsonResponse({ choices: [{ message: { content: 'Mock AI reply' } }] });
     }
     throw new Error(`Blocked unexpected external fetch in test: ${url}`);

@@ -22,11 +22,8 @@ const SAMPLE_VALUES: Record<string, string> = {
 
 const MARKETING_WORDS = ['offer', 'discount', 'sale', 'buy', 'promo', 'coupon', 'deal', 'save', 'flat', 'festive', 'cashback', 'ऑफर', 'छूट', 'सेल'];
 const UTILITY_WORDS = ['order', 'bill', 'invoice', 'ready', 'payment', 'reminder', 'dispatched', 'delivered', 'pickup', 'booking', 'ऑर्डर', 'बिल'];
-const AUTH_WORDS = ['otp', 'verification code', 'login code', 'one-time', 'passcode'];
-
-function detectCategoryClient(text: string): 'marketing' | 'utility' | 'authentication' {
+function detectCategoryClient(text: string): 'marketing' | 'utility' {
   const lower = text.toLowerCase();
-  if (AUTH_WORDS.some((w) => lower.includes(w))) return 'authentication';
   const mHits = MARKETING_WORDS.filter((w) => lower.includes(w)).length;
   const uHits = UTILITY_WORDS.filter((w) => lower.includes(w)).length;
   if (mHits > 0 && mHits >= uHits) return 'marketing';
@@ -52,7 +49,7 @@ export function TemplatesView({ rateCard, currencySymbol, businessName, notify }
   const [displayName, setDisplayName] = useState('');
   const [displayText, setDisplayText] = useState('');
   const [language, setLanguage] = useState('en_US');
-  const [manualCategory, setManualCategory] = useState<'' | 'marketing' | 'utility' | 'authentication'>('');
+  const [manualCategory, setManualCategory] = useState<'' | 'marketing' | 'utility'>('');
   const [submitting, setSubmitting] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -237,7 +234,7 @@ export function TemplatesView({ rateCard, currencySymbol, businessName, notify }
                 <span className="text-[#E9EDEF] font-medium">{categoryLabel(detectedCategory)}</span>
               </div>
               <div className="flex items-center gap-1 p-1 bg-[#0B141A] rounded-lg">
-                {(['marketing', 'utility', 'authentication'] as const).map((cat) => (
+                {(['marketing', 'utility'] as const).map((cat) => (
                   <button
                     key={cat}
                     type="button"

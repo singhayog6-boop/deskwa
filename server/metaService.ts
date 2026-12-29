@@ -55,8 +55,12 @@ export function translateMetaError(errPayload: unknown, fallback = 'Meta could n
   if (errObj.error_user_msg) {
     return errObj.error_user_msg;
   }
-  if (errObj.message) {
-    return errObj.message.replace(/\(#\d+\)\s*/g, '');
+  const realMessage = errObj.message ? errObj.message.replace(/\(#\d+\)\s*/g, '') : '';
+  if (realMessage) {
+    if (fallback !== 'Meta could not complete this request.') {
+      return `${fallback} (Meta: ${realMessage})`;
+    }
+    return realMessage;
   }
   return fallback;
 }
@@ -154,11 +158,14 @@ export async function sendTextMessage(
       ((data as { messages?: Array<{ id?: string }> }).messages?.[0]?.id) ||
       `wamid.${Date.now()}`;
     return { ok: true, metaMsgId: msgId };
-  } catch {
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err || '');
     return {
       ok: false,
       metaMsgId: '',
-      error: 'Could not reach WhatsApp servers. Please retry in a moment.',
+      error: detail
+        ? `Could not reach WhatsApp servers: ${detail}`
+        : 'Could not reach WhatsApp servers. Please retry in a moment.',
     };
   }
 }
@@ -222,11 +229,14 @@ export async function sendTemplateMessage(params: {
       ((data as { messages?: Array<{ id?: string }> }).messages?.[0]?.id) ||
       `wamid.${Date.now()}`;
     return { ok: true, metaMsgId: msgId };
-  } catch {
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err || '');
     return {
       ok: false,
       metaMsgId: '',
-      error: 'Could not reach WhatsApp servers. Please retry in a moment.',
+      error: detail
+        ? `Could not reach WhatsApp servers: ${detail}`
+        : 'Could not reach WhatsApp servers. Please retry in a moment.',
     };
   }
 }
@@ -284,12 +294,15 @@ export async function submitTemplateToMeta(params: {
     const id = String((data as { id?: string }).id || '');
     const status = String((data as { status?: string }).status || 'PENDING').toUpperCase();
     return { ok: true, status, metaTemplateId: id };
-  } catch {
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err || '');
     return {
       ok: false,
       status: 'PENDING',
       metaTemplateId: '',
-      error: 'Could not reach Meta servers to submit the template.',
+      error: detail
+        ? `Could not reach Meta servers to submit the template: ${detail}`
+        : 'Could not reach Meta servers to submit the template.',
     };
   }
 }

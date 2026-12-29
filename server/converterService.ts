@@ -67,23 +67,13 @@ const UTILITY_KEYWORDS = [
   'पेमेंट',
 ];
 
-const AUTH_KEYWORDS = ['otp', 'verification code', 'one-time', 'login code', 'verify code', 'passcode', 'pin'];
+
 
 export function detectTemplateCategory(text: string): {
   category: TemplateCategory;
   matchedKeywords: string[];
 } {
   const lower = String(text || '').toLowerCase();
-
-  const authMatches = AUTH_KEYWORDS.filter((kw) => {
-    if (/^[a-z0-9]+$/i.test(kw) && kw.length <= 4) {
-      return new RegExp(`\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(lower);
-    }
-    return lower.includes(kw);
-  });
-  if (authMatches.length > 0) {
-    return { category: 'authentication', matchedKeywords: authMatches };
-  }
 
   const marketingMatches = MARKETING_KEYWORDS.filter((kw) => {
     const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

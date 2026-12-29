@@ -13,6 +13,8 @@ interface AutomationPayload {
   ai: {
     enabled: boolean;
     provider: 'gemini' | 'groq' | 'openrouter';
+    defaultModel: string;
+    model: string;
     hasApiKey: boolean;
     apiKeyMasked: string;
     hasEnvGeminiKey: boolean;
@@ -36,6 +38,8 @@ export function AutomationView({ notify }: AutomationViewProps) {
   // AI Assistant settings
   const [aiEnabled, setAiEnabled] = useState(false);
   const [aiProvider, setAiProvider] = useState<'gemini' | 'groq' | 'openrouter'>('gemini');
+  const [aiDefaultModel, setAiDefaultModel] = useState('');
+  const [aiModel, setAiModel] = useState('');
   const [aiKey, setAiKey] = useState('');
   const [aiHasSavedKey, setAiHasSavedKey] = useState(false);
   const [hasEnvGeminiKey, setHasEnvGeminiKey] = useState(false);
@@ -57,6 +61,8 @@ export function AutomationView({ notify }: AutomationViewProps) {
       setOptOutReply(data.optOutReply || '');
       setAiEnabled(data.ai.enabled);
       setAiProvider(data.ai.provider);
+      setAiDefaultModel(data.ai.defaultModel || '');
+      setAiModel(data.ai.model && data.ai.model !== data.ai.defaultModel ? data.ai.model : '');
       setAiHasSavedKey(data.ai.hasApiKey);
       setAiKey(data.ai.apiKeyMasked || '');
       setHasEnvGeminiKey(data.ai.hasEnvGeminiKey);
@@ -143,6 +149,7 @@ export function AutomationView({ notify }: AutomationViewProps) {
         body: JSON.stringify({
           enabled: aiEnabled,
           provider: aiProvider,
+          model: aiModel.trim(),
           apiKey: aiKey.includes('*') ? undefined : aiKey,
           systemPrompt: aiPrompt,
           businessHoursOnly: bizHoursOnly,
@@ -168,6 +175,7 @@ export function AutomationView({ notify }: AutomationViewProps) {
         body: JSON.stringify({
           sampleMessage: testQuestion,
           provider: aiProvider,
+          model: aiModel.trim() || undefined,
           apiKey: aiKey.includes('*') ? undefined : aiKey,
           systemPrompt: aiPrompt,
         }),
@@ -351,6 +359,19 @@ export function AutomationView({ notify }: AutomationViewProps) {
           </div>
 
           <div className="grid sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs text-[#8696A0] mb-1">
+                Model name {aiModel.trim() ? '(custom override)' : `(default: ${aiDefaultModel || 'provider default'})`}
+              </label>
+              <input
+                type="text"
+                value={aiModel}
+                onChange={(e) => setAiModel(e.target.value)}
+                placeholder={aiDefaultModel || 'Provider default model'}
+                className="w-full px-3 py-2 rounded-lg bg-[#0B141A] border border-[#233138] text-sm font-mono text-[#E9EDEF] placeholder-[#667781] focus:border-[#00A884] focus:outline-none"
+              />
+            </div>
+
             <div>
               <label className="block text-xs text-[#8696A0] mb-1">Provider</label>
               <select

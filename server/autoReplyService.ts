@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { db, getSetting } from './db.ts';
+import { getDefaultAiModel } from './aiModels.ts';
 import { sendTextMessage } from './metaService.ts';
 import { calculateOutboundMessageCost } from './rateService.ts';
 
@@ -45,9 +46,10 @@ function isWithinBusinessHours(): boolean {
 
 export async function generateAiReply(
   customerMessage: string,
-  options?: { overrideProvider?: string; overrideKey?: string; overridePrompt?: string }
+  options?: { overrideProvider?: string; overrideKey?: string; overridePrompt?: string; overrideModel?: string }
 ): Promise<{ ok: boolean; reply?: string; error?: string; provider: string }> {
   const provider = (options?.overrideProvider || getSetting('ai_provider') || 'gemini').toLowerCase();
+  const model = String(options?.overrideModel || getSetting('ai_model') || getDefaultAiModel(provider)).trim();
   const savedKey = getSetting('ai_api_key').trim();
   const userKey = (options?.overrideKey !== undefined ? options.overrideKey : savedKey).trim();
   const systemPrompt =
@@ -66,7 +68,7 @@ export async function generateAiReply(
         };
       }
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -106,7 +108,7 @@ export async function generateAiReply(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openai/gpt-oss-120b',
+          model,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: customerMessage },
@@ -147,7 +149,7 @@ export async function generateAiReply(
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          model: 'openrouter/free',
+          model,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: customerMessage },
@@ -174,11 +176,14 @@ export async function generateAiReply(
     }
 
     return { ok: false, provider, error: 'Unsupported AI provider selected.' };
-  } catch {
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err || '');
     return {
       ok: false,
       provider,
-      error: 'Could not reach the AI provider right now. Check your key and try again.',
+      error: detail
+        ? `${provider} request failed: ${detail}`
+        : 'Could not reach the AI provider right now. Check your key and try again.',
     };
   }
 }
@@ -330,8 +335,16 @@ export async function processIncomingMessage(params: {
   }
 
   const aiResult = await generateAiReply(bodyTrim);
+  if (!aiResult.ok) {
+    console.error(
+      `[AI auto-reply] provider=${aiResult.provider} failed: ${aiResult.error || 'unknown error'}`
+    );
+  }
   if (aiResult.ok && aiResult.reply) {
     const sent = await sendTextMessage(params.phone, aiResult.reply);
+    if (!sent.ok) {
+      console.error(`[AI auto-reply] provider=${aiResult.provider} send failed: ${sent.error || 'unknown error'}`);
+    }
     recordAutoReply(aiResult.reply, sent, 'ai', calculateOutboundMessageCost('service').costInr);
     return { savedMessageId, triggeredAction: 'ai_reply', autoReplyText: aiResult.reply };
   }

@@ -1,7 +1,11 @@
 ﻿# DeskWA — WhatsApp Business Dashboard
 
 DeskWA is a local WhatsApp Business dashboard built on the official Meta WhatsApp Cloud API.
-It includes Inbox (live 2-way chat), Templates, Broadcasts, Contacts CRM, Automation (keyword rules + optional AI replies), and rate/budget guardrails. Operates in real Meta Cloud API mode only (Graph API v27.0).
+It includes Inbox (live 2-way chat), Templates, Broadcasts, Contacts CRM, Automation (keyword rules + optional AI replies), and rate/budget guardrails. Operates in real Meta Cloud API mode only (Graph API v27.0; saved v21.0 settings are auto-migrated on startup).
+
+Default AI models (`server/aiModels.ts`, overridable per provider in Automation → Model name): Gemini `gemini-3.8-flash`, Groq `openai/gpt-oss-120b`, OpenRouter `openrouter/free`.
+
+Authentication templates require Meta's fixed preset text and OTP/security/expiration components; they cannot be created from the free-form composer. Create them in Meta Business Manager and import via Templates → Sync Status.
 
 ## What was cleaned
 - Removed Google AI Studio artifacts (`.aistudio/`, `metadata.json`, AI Studio README/env).

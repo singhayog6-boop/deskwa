@@ -55,6 +55,7 @@ import {
   testMetaConnection,
 } from './server/metaService.ts';
 import { generateAiReply, processIncomingMessage } from './server/autoReplyService.ts';
+import { getDefaultAiModel } from './server/aiModels.ts';
 
 export const app = express();
 const PORT = Number(process.env.PORT) || 3000;
@@ -809,10 +810,19 @@ app.post('/api/templates', async (req, res) => {
 
   const { metaBody, variableMap } = convertDisplayTextToMeta(trimmedText);
   const detected = detectTemplateCategory(displayText);
+  if (category === 'authentication') {
+    res.status(400).json({
+      error:
+        'Authentication templates have a fixed Meta preset format (verification code, OTP button, security/expiration components) and cannot be created from the free-form composer. Create them in Meta Business Manager and use Template Sync to import them.',
+    });
+    return;
+  }
   const finalCategory: TemplateCategory =
-    category === 'marketing' || category === 'utility' || category === 'authentication'
+    category === 'marketing' || category === 'utility'
       ? category
-      : detected.category;
+      : detected.category === 'authentication'
+        ? 'utility'
+        : detected.category;
   const lang = (language || 'en_US').trim();
 
   const submitResult = await submitTemplateToMeta({
@@ -1688,12 +1698,15 @@ app.post('/api/campaigns/:id/retry-failed', (req, res) => {
 app.get('/api/automation', (_req, res) => {
   const rules = db.prepare('SELECT * FROM auto_rules ORDER BY id DESC').all();
   const aiKey = getSetting('ai_api_key');
+  const aiProvider = getSetting('ai_provider') || 'gemini';
   res.json({
     rules,
     optOutReply: getSetting('opt_out_reply'),
     ai: {
       enabled: getSetting('ai_enabled') === '1',
-      provider: getSetting('ai_provider') || 'gemini',
+      provider: aiProvider,
+      defaultModel: getDefaultAiModel(aiProvider),
+      model: getSetting('ai_model') || getDefaultAiModel(aiProvider),
       hasApiKey: Boolean(aiKey),
       apiKeyMasked: aiKey ? maskSecret(aiKey) : '',
       hasEnvGeminiKey: Boolean(process.env.GEMINI_API_KEY),
@@ -1771,6 +1784,7 @@ app.put('/api/automation/ai', (req, res) => {
   const {
     enabled,
     provider,
+    model,
     apiKey,
     systemPrompt,
     businessHoursOnly,
@@ -1779,6 +1793,7 @@ app.put('/api/automation/ai', (req, res) => {
   } = req.body as {
     enabled?: boolean;
     provider?: string;
+    model?: string;
     apiKey?: string;
     systemPrompt?: string;
     businessHoursOnly?: boolean;
@@ -1789,6 +1804,9 @@ app.put('/api/automation/ai', (req, res) => {
   if (enabled !== undefined) setSetting('ai_enabled', enabled ? '1' : '0');
   if (provider && ['gemini', 'groq', 'openrouter'].includes(provider.toLowerCase())) {
     setSetting('ai_provider', provider.toLowerCase());
+  }
+  if (model !== undefined) {
+    setSetting('ai_model', model.trim().slice(0, 120));
   }
   if (apiKey !== undefined && apiKey.trim() && !apiKey.includes('*')) {
     setSetting('ai_api_key', apiKey.trim());
@@ -1802,11 +1820,12 @@ app.put('/api/automation/ai', (req, res) => {
 });
 
 app.post('/api/automation/ai/test', async (req, res) => {
-  const { sampleMessage, provider, apiKey, systemPrompt } = req.body as {
+  const { sampleMessage, provider, apiKey, systemPrompt, model } = req.body as {
     sampleMessage?: string;
     provider?: string;
     apiKey?: string;
     systemPrompt?: string;
+    model?: string;
   };
   if (!sampleMessage?.trim()) {
     res.status(400).json({ error: 'Enter a sample customer question to test.' });
@@ -1817,6 +1836,7 @@ app.post('/api/automation/ai/test', async (req, res) => {
     overrideProvider: provider,
     overrideKey: keyToUse,
     overridePrompt: systemPrompt,
+    overrideModel: (model || '').trim() || getSetting('ai_model') || undefined,
   });
   if (!result.ok) {
     res.status(400).json({ error: result.error || 'Could not generate a test reply.' });
