@@ -78,3 +78,8 @@
   - Test-only: `tests/child-mock.mjs` preloads fetch mock for child-process restart test with distinct ID prefix; no real Meta/AI calls.
   - Verification: `npm test` 31/31 PASS; `npm run test:e2e` 19 PASS + 1 desktop-only skip (one transient setup flake seen once, clean rerun passed); `npm run lint` PASS.
   - Commit: Prompt 5 fixes; no push.
+- Prompt 6 (extension, Node 22.12, PORT, IST, sync, whole-word pin, mobile inbox, bug verification):
+  - Failing-first: `tests/prompt6.test.mjs` 7/9 tests failed before fixes; all 9 pass after.
+  - Fixes: extension popup handles PIN-locked state + real status fields + PORT; `engines.node >=22.12.0`, `.nvmrc`, README, launchers updated; `npm start` builds first and runs via `node --experimental-strip-types` (runtime deps separated); `PORT` respected in launchers/extension/bootstrap; IST boundaries confirmed; Template Sync follows `paging.next` and keys templates by `(name, language)` with DB backup migration; invalid free-quota counting excluded; contact delete removes messages; reactions skipped; rate inputs clearable; poll errors quiet; template text clears after submit; mobile Inbox list/chat/back verified.
+  - Verification: `npm test` 40/40 PASS; `npm run test:e2e` 26 PASS + 2 project-specific skips; `npm run lint` PASS; `npm start` on PORT=3197 PASS.
+  - Commit: Prompt 6 fixes; no push.

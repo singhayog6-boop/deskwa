@@ -333,44 +333,61 @@ export async function fetchTemplatesFromMeta(): Promise<{
   }
 
   try {
-    const res = await fetch(
-      `${getApiBase()}/${encodeURIComponent(wabaId)}/message_templates?fields=id,name,status,category,rejected_reason,language,components&limit=100`,
-      {
+    const list: Array<{
+      id: string;
+      name: string;
+      status: string;
+      category: string;
+      rejectionReason: string;
+      body: string;
+      displayText: string;
+      language: string;
+    }> = [];
+    let nextUrl: string | null =
+      `${getApiBase()}/${encodeURIComponent(wabaId)}/message_templates?fields=id,name,status,category,rejected_reason,language,components&limit=100`;
+    let pages = 0;
+
+    while (nextUrl && pages < 20) {
+      pages++;
+      const res = await fetch(nextUrl, {
         headers: { Authorization: `Bearer ${token}` },
         signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, items: [], error: translateMetaError(data) };
       }
-    );
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      return { ok: false, items: [], error: translateMetaError(data) };
+      for (const t of ((data as { data?: Array<Record<string, unknown>> }).data || [])) {
+        const components = (t.components || []) as Array<{ type?: string; text?: string; example?: { body_text?: string[] } }>;
+        const bodyComp = components.find((c) => String(c.type || '').toUpperCase() === 'BODY');
+        const body = String(bodyComp?.text || '');
+        const rawExample = bodyComp?.example?.body_text?.[0];
+        const displayText = rawExample
+          ? String(rawExample)
+          : body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => `{{Var ${n}}}`);
+        list.push({
+          id: String(t.id || ''),
+          name: String(t.name || ''),
+          status: String(t.status || 'PENDING').toUpperCase(),
+          category: String(t.category || 'UTILITY').toLowerCase(),
+          rejectionReason: translateMetaRejectionReason(String(t.rejected_reason || '')),
+          body,
+          displayText,
+          language: String(t.language || 'en_US'),
+        });
+      }
+      nextUrl = (data as { paging?: { next?: string } }).paging?.next || null;
     }
 
-    const list = ((data as { data?: Array<Record<string, unknown>> }).data || []).map((t) => {
-      const components = (t.components || []) as Array<{ type?: string; text?: string; example?: { body_text?: string[] } }>;
-      const bodyComp = components.find((c) => String(c.type || '').toUpperCase() === 'BODY');
-      const body = String(bodyComp?.text || '');
-      const rawExample = bodyComp?.example?.body_text?.[0];
-      const displayText = rawExample
-        ? String(rawExample)
-        : body.replace(/\{\{(\d+)\}\}/g, (_m, n: string) => `{{Var ${n}}}`);
-      return {
-        id: String(t.id || ''),
-        name: String(t.name || ''),
-        status: String(t.status || 'PENDING').toUpperCase(),
-        category: String(t.category || 'UTILITY').toLowerCase(),
-        rejectionReason: translateMetaRejectionReason(String(t.rejected_reason || '')),
-        body,
-        displayText,
-        language: String(t.language || 'en_US'),
-      };
-    });
-
     return { ok: true, items: list };
-  } catch {
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err || '');
     return {
       ok: false,
       items: [],
-      error: 'Could not sync template statuses from Meta right now.',
+      error: detail
+        ? `Could not sync template statuses from Meta: ${detail}`
+        : 'Could not sync template statuses from Meta right now.',
     };
   }
 }

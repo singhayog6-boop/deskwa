@@ -13,7 +13,7 @@ Authentication templates require Meta's fixed preset text and OTP/security/expir
 - No mock/demo business data is shipped. The app starts blank.
 
 ## Run (Windows)
-1. Install Node.js 22+ (required by `better-sqlite3`).
+1. Install Node.js 22.12+ (`.nvmrc`; required by `better-sqlite3` and native TS execution).
 2. Install deps:
    ```bash
    npm install
@@ -22,9 +22,11 @@ Authentication templates require Meta's fixed preset text and OTP/security/expir
    ```bash
    npm run dev
    ```
-4. Open http://localhost:3000
+4. Open http://localhost:3000 (or `http://localhost:$PORT` if `PORT` is set)
 
-Or double-click `RUN-DESKWA.bat` (installs deps on first run, then starts and opens the browser).
+For production, run `npm start` (builds `dist/` first, then serves it with Node's native TypeScript execution).
+
+Or double-click `RUN-DESKWA.bat` (installs deps on first run, then starts and opens the browser at the configured `PORT`).
 
 
 ## Desktop app shortcut

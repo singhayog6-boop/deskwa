@@ -72,6 +72,9 @@ export function SettingsView({
 
   // Rate card state
   const [rates, setRates] = useState<RateCardRow[]>([]);
+  const [rateInputs, setRateInputs] = useState<
+    Record<string, Partial<Record<'base_rate' | 'gst_percent' | 'monthly_free_quota', string>>>
+  >({});
   const [dailyBudget, setDailyBudget] = useState('500');
   const [budgetEnforcement, setBudgetEnforcement] = useState<'warn' | 'block'>('block');
   const [currencySymbol, setCurrencySymbol] = useState('₹');
@@ -110,6 +113,7 @@ export function SettingsView({
       setAppMode(s.appMode);
       setWebhookUrl(s.webhookUrl);
       setRates(s.rateCard || []);
+      setRateInputs({});
       setDailyBudget(String(s.dailyBudgetInr ?? 500));
       setBudgetEnforcement(s.budgetEnforcement || 'block');
       setCurrencySymbol(s.currencySymbol || '₹');
@@ -224,11 +228,18 @@ export function SettingsView({
     field: 'base_rate' | 'gst_percent' | 'monthly_free_quota',
     rawVal: string
   ) {
+    // Keep raw text so the input can be cleared and retyped
+    setRateInputs((prev) => ({
+      ...prev,
+      [category]: { ...prev[category], [field]: rawVal },
+    }));
+    if (rawVal.trim() === '') return;
     const val = Number(rawVal);
+    if (!Number.isFinite(val)) return;
     setRates((prev) =>
       prev.map((r) => {
         if (r.category !== category) return r;
-        const next = { ...r, [field]: Number.isFinite(val) ? val : 0 };
+        const next = { ...r, [field]: val };
         next.effective_rate =
           Math.round(next.base_rate * (1 + next.gst_percent / 100) * 10000) / 10000;
         return next;
@@ -650,7 +661,7 @@ export function SettingsView({
                         type="number"
                         step="0.0001"
                         min="0"
-                        value={r.base_rate}
+                        value={rateInputs[r.category]?.base_rate ?? String(r.base_rate)}
                         onChange={(e) => updateRateField(r.category, 'base_rate', e.target.value)}
                         className="w-28 px-3 py-1.5 rounded-lg bg-[#0B141A] border border-[#233138] text-sm font-mono tabular-nums text-[#E9EDEF] focus:border-[#00A884] focus:outline-none"
                       />
@@ -661,7 +672,7 @@ export function SettingsView({
                         step="0.1"
                         min="0"
                         max="100"
-                        value={r.gst_percent}
+                        value={rateInputs[r.category]?.gst_percent ?? String(r.gst_percent)}
                         onChange={(e) => updateRateField(r.category, 'gst_percent', e.target.value)}
                         className="w-24 px-3 py-1.5 rounded-lg bg-[#0B141A] border border-[#233138] text-sm font-mono tabular-nums text-[#E9EDEF] focus:border-[#00A884] focus:outline-none"
                       />
@@ -674,7 +685,7 @@ export function SettingsView({
                         type="number"
                         step="1"
                         min="0"
-                        value={r.monthly_free_quota}
+                        value={rateInputs[r.category]?.monthly_free_quota ?? String(r.monthly_free_quota)}
                         onChange={(e) =>
                           updateRateField(r.category, 'monthly_free_quota', e.target.value)
                         }

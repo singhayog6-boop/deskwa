@@ -72,6 +72,7 @@ export function getMonthlyServiceRepliesUsed(): number {
       `SELECT COUNT(*) as cnt FROM messages
        WHERE direction = 'outbound'
          AND category = 'service'
+         AND status IN ('sent', 'delivered', 'read')
          AND strftime('%Y-%m', created_at, '+330 minutes') = ?`
     )
     .get(istToday().slice(0, 7)) as { cnt: number };

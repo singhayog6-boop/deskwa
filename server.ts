@@ -4,7 +4,7 @@ import crypto from 'crypto';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
+
 import { db, getSetting, setSetting, getAllSettings, clearBusinessData } from './server/db.ts';
 import {
   clearPinFailures,
@@ -405,15 +405,17 @@ app.post('/webhook', async (req, res) => {
           if (c.wa_id) contactsMap.set(c.wa_id, c.profile?.name || '');
         }
 
+        const processableTypes = new Set(['text', 'button', 'interactive']);
         for (const msg of value.messages || []) {
           const from = String(msg.from || '');
           if (!from) continue;
+          // Reactions, system events, unsupported/control messages must not trigger auto-replies
+          if (!processableTypes.has(String(msg.type || ''))) continue;
           const textBody =
             msg.text?.body ||
             msg.button?.text ||
             msg.interactive?.button_reply?.title ||
-            msg.interactive?.list_reply?.title ||
-            (msg.type ? `[${msg.type} message]` : '');
+            msg.interactive?.list_reply?.title;
 
           if (!textBody) continue;
           await processIncomingMessage({
@@ -478,7 +480,7 @@ app.get('/api/bootstrap', (req, res) => {
 
   // Locked clients (including the browser extension) receive only status, never business data
   if (pinEnabled && !adminUnlocked) {
-    res.json({ appMode, pinEnabled, adminUnlocked });
+    res.json({ appMode, pinEnabled, adminUnlocked, port: PORT });
     return;
   }
 
@@ -493,6 +495,7 @@ app.get('/api/bootstrap', (req, res) => {
     adminUnlocked,
     metaPhoneNumberId: settings.meta_phone_number_id ? maskSecret(settings.meta_phone_number_id) : '',
     webhookUrl: `${req.protocol}://${req.get('host')}/webhook`,
+    port: PORT,
     rateCard: getRateCard(),
     analytics: getHomeAnalytics(),
   });
@@ -808,9 +811,10 @@ app.post('/api/templates', async (req, res) => {
     return;
   }
 
+  const lang = (language || 'en_US').trim();
   const label = (displayName || '').trim() || `Template ${new Date().toLocaleDateString('en-IN')}`;
   let slug = slugifyTemplateName(label);
-  const dupCheck = db.prepare('SELECT id FROM templates WHERE name = ?').get(slug);
+  const dupCheck = db.prepare('SELECT id FROM templates WHERE name = ? AND language = ?').get(slug, lang);
   if (dupCheck) {
     slug = `${slug}_${Math.floor(Math.random() * 900 + 100)}`;
   }
@@ -830,7 +834,6 @@ app.post('/api/templates', async (req, res) => {
       : detected.category === 'authentication'
         ? 'utility'
         : detected.category;
-  const lang = (language || 'en_US').trim();
 
   const submitResult = await submitTemplateToMeta({
     name: slug,
@@ -883,7 +886,7 @@ app.post('/api/templates/sync', async (_req, res) => {
   let importedCount = 0;
   const nowIso = new Date().toISOString();
   const updateStmt = db.prepare(
-    `UPDATE templates SET status = ?, rejection_reason = ?, meta_template_id = ?, updated_at = ? WHERE name = ? OR meta_template_id = ?`
+    `UPDATE templates SET status = ?, rejection_reason = ?, meta_template_id = ?, updated_at = ? WHERE (name = ? AND language = ?) OR meta_template_id = ?`
   );
   const insertStmt = db.prepare(
     `INSERT OR IGNORE INTO templates
@@ -894,8 +897,8 @@ app.post('/api/templates/sync', async (_req, res) => {
   const tx = db.transaction(() => {
     for (const item of result.items) {
       const existing = db
-        .prepare('SELECT id FROM templates WHERE name = ? OR meta_template_id = ?')
-        .get(item.name, item.id) as { id: number } | undefined;
+        .prepare('SELECT id FROM templates WHERE (name = ? AND language = ?) OR meta_template_id = ?')
+        .get(item.name, item.language, item.id) as { id: number } | undefined;
       const category: TemplateCategory =
         item.category === 'marketing' || item.category === 'authentication' ? item.category : 'utility';
       if (existing) {
@@ -905,6 +908,7 @@ app.post('/api/templates/sync', async (_req, res) => {
           item.id,
           nowIso,
           item.name,
+          item.language,
           item.id
         ).changes;
       } else {
@@ -1070,7 +1074,20 @@ app.delete('/api/contacts/:id', (req, res) => {
     res.status(400).json({ error: 'Invalid contact ID.' });
     return;
   }
-  const result = db.prepare('DELETE FROM contacts WHERE id = ?').run(id);
+  const contact = db.prepare('SELECT phone FROM contacts WHERE id = ?').get(id) as
+    | { phone: string }
+    | undefined;
+  if (!contact) {
+    res.status(404).json({ error: 'Contact not found.' });
+    return;
+  }
+  let deleted = 0;
+  const tx = db.transaction(() => {
+    db.prepare('DELETE FROM messages WHERE contact_phone = ?').run(contact.phone);
+    deleted = db.prepare('DELETE FROM contacts WHERE id = ?').run(id).changes;
+  });
+  tx();
+  const result = { changes: deleted };
   if (result.changes === 0) {
     res.status(404).json({ error: 'Contact not found.' });
     return;
@@ -1924,10 +1941,12 @@ app.use('/api', (_req, res) => {
 
 // Mount Vite middleware in dev, or serve static dist in production
 export async function startServer() {
-  const isProd = process.env.NODE_ENV === 'production';
+  const isProd =
+    process.env.NODE_ENV === 'production' || process.env.npm_lifecycle_event === 'start';
   const distPath = path.resolve(process.cwd(), 'dist');
 
   if (!isProd || !fs.existsSync(distPath)) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',

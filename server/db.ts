@@ -129,6 +129,38 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_recipients_campaign ON campaign_recipients(campaign_id);
 `);
 
+// Allow multiple language versions of the same template name. Back up the
+// database before rebuilding the templates table.
+const templatesTable = db
+  .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'templates'")
+  .get() as { sql?: string } | undefined;
+if (templatesTable?.sql && /name TEXT UNIQUE/.test(templatesTable.sql)) {
+  const backup = `${dbPath}.backup-${Date.now()}`;
+  db.exec(`VACUUM INTO '${backup.replace(/'/g, "''")}'`);
+  db.pragma('foreign_keys = OFF');
+  db.exec(`
+    CREATE TABLE templates_new (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      display_name TEXT NOT NULL DEFAULT '',
+      display_text TEXT NOT NULL,
+      meta_body TEXT NOT NULL,
+      variable_map TEXT NOT NULL DEFAULT '[]',
+      category TEXT NOT NULL DEFAULT 'utility',
+      language TEXT NOT NULL DEFAULT 'en_US',
+      status TEXT NOT NULL DEFAULT 'PENDING',
+      rejection_reason TEXT NOT NULL DEFAULT '',
+      meta_template_id TEXT NOT NULL DEFAULT '',
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE(name, language)
+    );
+    INSERT INTO templates_new SELECT * FROM templates;
+    DROP TABLE templates;
+    ALTER TABLE templates_new RENAME TO templates;
+  `);
+  db.pragma('foreign_keys = ON');
+}
+
 // Migrate existing databases created before template-history preservation
 const campaignCols = db.prepare('PRAGMA table_info(campaigns)').all() as Array<{ name: string }>;
 if (!campaignCols.some((c) => c.name === 'template_name')) {

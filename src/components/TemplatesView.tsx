@@ -116,6 +116,7 @@ export function TemplatesView({ rateCard, currencySymbol, businessName, notify }
       });
       notify(res.message || 'Template submitted for Meta review.', 'success');
       setDisplayName('');
+      setDisplayText('');
       setManualCategory('');
       await loadTemplates();
     } catch (err) {

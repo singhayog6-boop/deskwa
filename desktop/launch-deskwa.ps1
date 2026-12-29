@@ -8,7 +8,7 @@ Write-Host " -------------------------------------"
 Write-Host ""
 
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
-  Write-Host "[ERROR] Node.js not found. Install Node.js 22+ from https://nodejs.org (required by better-sqlite3)" -ForegroundColor Red
+  Write-Host "[ERROR] Node.js not found. Install Node.js 22.12+ from https://nodejs.org (required by better-sqlite3)" -ForegroundColor Red
   Read-Host "Press Enter to exit"
   exit 1
 }
@@ -19,6 +19,9 @@ if (-not (Test-Path "node_modules")) {
   if ($LASTEXITCODE -ne 0) { Read-Host "npm install failed. Press Enter to exit"; exit 1 }
 }
 
-Write-Host "[DeskWA] Starting server on http://localhost:3000 ..."
-Start-Job -ScriptBlock { Start-Sleep -Seconds 3; Start-Process 'http://localhost:3000' } | Out-Null
+if (-not $env:PORT) { $env:PORT = "3000" }
+
+Write-Host "[DeskWA] Starting server on http://localhost:$env:PORT ..."
+$launchPort = $env:PORT
+Start-Job -ScriptBlock { param($p) Start-Sleep -Seconds 3; Start-Process "http://localhost:$p" } -ArgumentList $launchPort | Out-Null
 npm run dev

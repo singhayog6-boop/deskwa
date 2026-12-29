@@ -37,6 +37,15 @@ async function refresh() {
     const res = await fetch(`${base}/api/bootstrap`, { cache: 'no-store' });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
+
+    // Locked state: minimal status only, no contact or message data
+    if (data.pinEnabled && !data.adminUnlocked) {
+      setStatus(true, `Locked — ${data.businessName || 'DeskWA'} (${data.appMode || 'live'})`);
+      setStats({ sent: '-', spend: '-', contacts: '-', pending: '-' });
+      document.getElementById('err').textContent = 'Dashboard is PIN-locked. Open DeskWA and enter your PIN to view live stats.';
+      return;
+    }
+
     const a = data.analytics || {};
     const symbol = data.currencySymbol || '₹';
     setStatus(true, `Online — ${data.businessName || 'DeskWA'} (${data.appMode || 'mode'})`);
@@ -46,6 +55,12 @@ async function refresh() {
       contacts: String(a.activeContacts ?? 0),
       pending: String(a.unreadReplies ?? 0),
     });
+    // Respect a custom PORT reported by the server when using the default URL
+    if (data.port && base === DEFAULT_URL && Number(data.port) !== 3000) {
+      const custom = `http://localhost:${data.port}`;
+      await setBaseUrl(custom);
+      document.getElementById('urlInput').value = custom;
+    }
   } catch (e) {
     setStatus(false, 'Offline — start DeskWA on this computer');
     setStats({ sent: '-', spend: '-', contacts: '-', pending: '-' });

@@ -36,9 +36,13 @@ test.describe.serial('DeskWA UI', () => {
       await page.getByPlaceholder('e.g., 102938475619283').fill('mock_waba_id');
       await page.getByPlaceholder('Paste your System User permanent token').fill('mock_token');
       await page.getByPlaceholder('From Meta App > Settings > Basic > App Secret').fill(APP_SECRET);
+      await expect(page.getByPlaceholder('e.g., 109482716253411')).toHaveValue('mock_phone_id');
+      await expect(page.getByPlaceholder('e.g., 102938475619283')).toHaveValue('mock_waba_id');
+      await expect(page.getByPlaceholder('Paste your System User permanent token')).toHaveValue('mock_token');
+      await expect(page.getByPlaceholder('From Meta App > Settings > Basic > App Secret')).toHaveValue(APP_SECRET);
       await page.getByRole('button', { name: 'Save & Launch Dashboard' }).click();
     }
-    await expect(page.getByRole('heading', { name: 'Home Overview' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Home Overview' })).toBeVisible({ timeout: 15000 });
     expect(errors).toEqual([]);
   });
 

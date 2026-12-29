@@ -68,15 +68,21 @@ export default function App() {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
-  const loadBootstrap = useCallback(async () => {
+  const lastNotifiedErrorRef = useRef('');
+  const loadBootstrap = useCallback(async (opts?: { quiet?: boolean }) => {
     try {
       setLoadError(null);
+      lastNotifiedErrorRef.current = '';
       const data = await apiFetch<BootstrapData>('/api/bootstrap');
       setBootstrap(data);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Could not load dashboard.';
       setLoadError(msg);
-      notify(msg, 'error');
+      // Avoid repeated error toasts from the background polling timer
+      if (!opts?.quiet && lastNotifiedErrorRef.current !== msg) {
+        lastNotifiedErrorRef.current = msg;
+        notify(msg, 'error');
+      }
     } finally {
       setLoading(false);
     }
@@ -97,7 +103,7 @@ export default function App() {
   useEffect(() => {
     if (!bootstrap || bootstrap.appMode === 'setup') return;
     const timer = setInterval(() => {
-      void loadBootstrap();
+      void loadBootstrap({ quiet: true });
     }, 6000);
     return () => clearInterval(timer);
   }, [bootstrap?.appMode, loadBootstrap]);

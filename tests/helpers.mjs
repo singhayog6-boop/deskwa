@@ -17,6 +17,7 @@ export function installFetchMock(prefix = '') {
     tplCounter: 0,
     failAiWith: null,
     failGraphWith: null,
+    metaTemplatePages: null,
   };
 
   global.fetch = async (input, init = {}) => {
@@ -39,6 +40,12 @@ export function installFetchMock(prefix = '') {
         return jsonResponse({ id: `mocktpl_${++state.tplCounter}`, status: 'APPROVED' });
       }
       if (method === 'GET' && url.includes('/message_templates')) {
+        if (state.metaTemplatePages) {
+          const u = new URL(url);
+          const after = u.searchParams.get('after') || '';
+          const page = state.metaTemplatePages[after] || { data: [] };
+          return jsonResponse(page);
+        }
         return jsonResponse({ data: state.templates });
       }
       if (method === 'GET' && url.includes('?fields=')) {
