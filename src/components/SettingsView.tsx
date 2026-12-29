@@ -131,7 +131,7 @@ export function SettingsView({
     e.preventDefault();
     setUnlocking(true);
     try {
-      const res = await apiFetch<{ unlocked: boolean; token: string }>('/api/auth/unlock', {
+      await apiFetch<{ unlocked: boolean }>('/api/auth/unlock', {
         method: 'POST',
         body: JSON.stringify({ pin: unlockPin }),
       });

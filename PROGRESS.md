@@ -83,3 +83,9 @@
   - Fixes: extension popup handles PIN-locked state + real status fields + PORT; `engines.node >=22.12.0`, `.nvmrc`, README, launchers updated; `npm start` builds first and runs via `node --experimental-strip-types` (runtime deps separated); `PORT` respected in launchers/extension/bootstrap; IST boundaries confirmed; Template Sync follows `paging.next` and keys templates by `(name, language)` with DB backup migration; invalid free-quota counting excluded; contact delete removes messages; reactions skipped; rate inputs clearable; poll errors quiet; template text clears after submit; mobile Inbox list/chat/back verified.
   - Verification: `npm test` 40/40 PASS; `npm run test:e2e` 26 PASS + 2 project-specific skips; `npm run lint` PASS; `npm start` on PORT=3197 PASS.
   - Commit: Prompt 6 fixes; no push.
+- Prompt 7 (dead code / unused checks):
+  - Failing-first: `tests/prompt7.test.mjs` added (unused routes absent, tsconfig flags, no autoprefixer/AI Studio leftovers/dead symbols). Autoprefixer assertion failed before removal; all pass after.
+  - Changes: enabled `noUnusedLocals` + `noUnusedParameters` in `tsconfig.json`; fixed one unused `res` in `src/components/SettingsView.tsx`; removed unused `autoprefixer` devDependency (no postcss config, Tailwind v4 via Vite plugin); cleaned `vite.config.ts` AI Studio leftovers (`DISABLE_HMR`/copy-unbundled-src-assets/generate_image) and switched alias to `import.meta.dirname`.
+  - Confirmed absent/unused by search+lint: `formatPhoneDisplay`, `getAdminToken`, "Shree Anand Foods" check, `••••` mask checks, routes `/api/templates/preview`, `/api/analytics/home`, `GET /api/rates`; no unused imports/vars in `server/metaService.ts`, `server.ts`, `src/components/InboxView.tsx`, `src/components/SetupWizard.tsx` (lint clean).
+  - Verification: `npm run lint` PASS, `npm run build` PASS, `npm test` 43/43 PASS.
+  - Commit: Prompt 7 cleanup; no push.
