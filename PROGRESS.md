@@ -89,3 +89,10 @@
   - Confirmed absent/unused by search+lint: `formatPhoneDisplay`, `getAdminToken`, "Shree Anand Foods" check, `••••` mask checks, routes `/api/templates/preview`, `/api/analytics/home`, `GET /api/rates`; no unused imports/vars in `server/metaService.ts`, `server.ts`, `src/components/InboxView.tsx`, `src/components/SetupWizard.tsx` (lint clean).
   - Verification: `npm run lint` PASS, `npm run build` PASS, `npm test` 43/43 PASS.
   - Commit: Prompt 7 cleanup; no push.
+- Prompt 8 (fresh-clone verification / no-trust recheck):
+  - Fresh clone (`C:\Users\singh\AppData\Local\Temp\deskwa-fresh-verify`, commit 6e3cd8c base): `npm ci` PASS, `npm run lint` PASS, `npm run build` PASS, `npm test` 43/43 PASS, `npm audit`/`npm audit --omit=dev` 0 vulnerabilities, `npm run test:e2e` 26 PASS + 2 skipped (after flaky mobile-inbox test hardening).
+  - Upgrade path: baseline `fb4b29c` DB seeded (2 contacts, 2 messages, 1 template, `v21.0`) then opened with new code; data preserved, `meta_api_version` migrated to `v27.0`, template migrated to `UNIQUE(name,language)` schema. PASS.
+  - Browser smoke/e2e evidence: desktop+mobile Playwright covered setup, all tabs, inbox drafts/back, lock screen/unlock/export, settings warning, templates, broadcast mapping, automation/model error, console-error check. Windows scripts static-checked on Windows (PS1 syntax OK; BAT delegates/PORT/Node checks present); interactive launcher execution NOT TESTED.
+  - Fix: hardened `tests/e2e/prompt6.spec.mjs` mobile inbox flow for auto-select race.
+  - Added `MANUAL_TEST.md` for owner real-Meta/public-webhook test.
+  - Commit: verification + MANUAL_TEST; no push.
