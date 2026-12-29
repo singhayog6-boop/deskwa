@@ -47,9 +47,34 @@ export function extractBearerToken(req: Request): string {
   return '';
 }
 
+export function extractSessionToken(req: Request): string {
+  const bearer = extractBearerToken(req);
+  if (bearer) return bearer;
+  const cookieHeader = String(req.headers.cookie || '');
+  for (const part of cookieHeader.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === 'deskwa_session') return decodeURIComponent(rest.join('='));
+  }
+  return '';
+}
+
+export function setSessionCookie(res: Response, token: string): void {
+  res.setHeader(
+    'Set-Cookie',
+    `deskwa_session=${encodeURIComponent(token)}; HttpOnly; SameSite=Strict; Path=/`
+  );
+}
+
+export function clearSessionCookie(res: Response): void {
+  res.setHeader(
+    'Set-Cookie',
+    'deskwa_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'
+  );
+}
+
 export function isAdminUnlocked(req: Request): boolean {
   if (!isPinConfigured()) return true;
-  const token = extractBearerToken(req);
+  const token = extractSessionToken(req);
   if (!token) return false;
   const expiresAt = adminSessions.get(token);
   if (!expiresAt) return false;

@@ -14,7 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { QuickReplyRow, RateCardRow } from '../types';
-import { apiFetch, clearAdminToken, setAdminToken } from '../lib/api';
+import { apiFetch } from '../lib/api';
 import { categoryLabel, formatCurrency } from '../lib/format';
 
 interface SettingsViewProps {
@@ -61,6 +61,7 @@ export function SettingsView({
   const [wabaId, setWabaId] = useState('');
   const [accessToken, setAccessToken] = useState('');
   const [appSecret, setAppSecret] = useState('');
+  const [hasAppSecret, setHasAppSecret] = useState(false);
   const [verifyToken, setVerifyToken] = useState('');
   const [apiVersion, setApiVersion] = useState('v27.0');
   const [appMode, setAppMode] = useState<'setup' | 'live'>('setup');
@@ -103,6 +104,7 @@ export function SettingsView({
       setWabaId(s.metaWabaId);
       setAccessToken(s.metaAccessTokenMasked || '');
       setAppSecret(s.metaAppSecretMasked || '');
+      setHasAppSecret(Boolean(s.hasAppSecret));
       setVerifyToken(s.metaVerifyToken);
       setApiVersion(s.metaApiVersion || 'v27.0');
       setAppMode(s.appMode);
@@ -129,7 +131,6 @@ export function SettingsView({
         method: 'POST',
         body: JSON.stringify({ pin: unlockPin }),
       });
-      if (res.token) setAdminToken(res.token);
       setUnlockPin('');
       notify('Settings unlocked.', 'success');
       await onAuthChange();
@@ -144,10 +145,9 @@ export function SettingsView({
     try {
       await apiFetch('/api/auth/lock', { method: 'POST' });
     } catch {
-      // Clear local memory token regardless
+      // Server lock still applies even if the request fails
     }
-    clearAdminToken();
-    notify('Settings locked.', 'info');
+    notify('Dashboard locked.', 'info');
     await onAuthChange();
   }
 
@@ -324,7 +324,6 @@ export function SettingsView({
         method: 'POST',
         body: JSON.stringify({ newPin: newPin.trim() }),
       });
-      if (res.token) setAdminToken(res.token);
       setNewPin('');
       notify(res.message, 'success');
       await onAuthChange();
@@ -341,7 +340,6 @@ export function SettingsView({
         method: 'POST',
         body: JSON.stringify({ remove: true }),
       });
-      clearAdminToken();
       notify(res.message, 'success');
       await onAuthChange();
     } catch (err) {
@@ -526,6 +524,11 @@ export function SettingsView({
                 placeholder="Paste a new App Secret to replace"
                 className="w-full px-3.5 py-2.5 rounded-lg bg-[#0B141A] border border-[#233138] text-sm text-[#E9EDEF] focus:border-[#00A884] focus:outline-none"
               />
+              {!hasAppSecret && (
+                <p className="mt-1.5 text-xs text-[#E05252]">
+                  No Meta App Secret set: incoming webhook events will be rejected until you save one here or set META_APP_SECRET in the environment.
+                </p>
+              )}
             </div>
             <div className="sm:col-span-2">
               <label className="block text-xs text-[#8696A0] mb-1.5">Webhook Callback URL</label>

@@ -65,9 +65,13 @@ export function jsonResponse(data, status = 200) {
   });
 }
 
-export async function createTestServer() {
+export async function createTestServer(opts = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskwa-test-'));
   process.env.DESKWA_DATA_DIR = dataDir;
+  for (const [key, value] of Object.entries(opts.env || {})) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
   const mock = installFetchMock();
   const { app } = await import(SERVER_URL);
   const server = await new Promise((resolve) => {
@@ -75,18 +79,24 @@ export async function createTestServer() {
   });
   const base = `http://127.0.0.1:${server.address().port}`;
 
-  async function api(method, urlPath, body, token) {
-    const headers = { 'Content-Type': 'application/json' };
+  let sessionCookie = '';
+  async function api(method, urlPath, body, token, extraHeaders = {}) {
+    const headers = { 'Content-Type': 'application/json', ...extraHeaders };
     if (token) headers.Authorization = `Bearer ${token}`;
+    if (sessionCookie) headers.Cookie = sessionCookie;
     const res = await fetch(base + urlPath, {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
+    const setCookie = res.headers.get('set-cookie');
+    if (setCookie && /deskwa_session=/.test(setCookie)) {
+      sessionCookie = setCookie.split(';')[0];
+    }
     const text = await res.text();
     let json;
     try { json = JSON.parse(text); } catch { json = { _raw: text }; }
-    return { status: res.status, ok: res.ok, json, text };
+    return { status: res.status, ok: res.ok, json, text, headers: res.headers };
   }
 
   async function signedWebhook(payload, secret) {

@@ -12,7 +12,7 @@ import {
   Lock,
 } from 'lucide-react';
 import type { AppTab, BootstrapData } from './types';
-import { apiFetch, clearAdminToken, setAdminToken } from './lib/api';
+import { apiFetch } from './lib/api';
 import { SetupWizard } from './components/SetupWizard';
 import { HomeView } from './components/HomeView';
 import { InboxView } from './components/InboxView';
@@ -108,9 +108,8 @@ export default function App() {
     } catch {
       // Clear local memory token regardless
     }
-    clearAdminToken();
     await loadBootstrap();
-    notify('Settings locked.', 'info');
+    notify('Dashboard locked.', 'info');
   }
 
   function handleSelectTab(tab: AppTab) {
@@ -124,11 +123,10 @@ export default function App() {
     setPinBusy(true);
     setPinError('');
     try {
-      const res = await apiFetch<{ unlocked: boolean; token: string }>('/api/auth/unlock', {
+      await apiFetch<{ unlocked: boolean }>('/api/auth/unlock', {
         method: 'POST',
         body: JSON.stringify({ pin: pinInput.trim() }),
       });
-      setAdminToken(res.token || '');
       setPinInput('');
       await loadBootstrap();
     } catch (err) {

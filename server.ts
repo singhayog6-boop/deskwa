@@ -8,8 +8,10 @@ import { createServer as createViteServer } from 'vite';
 import { db, getSetting, setSetting, getAllSettings, clearBusinessData } from './server/db.ts';
 import {
   clearPinFailures,
+  clearSessionCookie,
   createAdminSession,
   extractBearerToken,
+  setSessionCookie,
   getPinLockState,
   hashPin,
   isAdminUnlocked,
@@ -69,22 +71,53 @@ app.use(
 );
 app.use(express.urlencoded({ extended: true }));
 
-// CORS support for cross-origin frontends/dev tools. Handle preflight OPTIONS.
+// Same-origin by default. Only the packaged Chrome extension may read the
+// minimal bootstrap status; no wildcard CORS.
 app.use((req, res, next) => {
-  res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Hub-Signature-256');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
-  if (req.method === 'OPTIONS') {
+  const origin = String(req.headers.origin || '');
+  const host = String(req.headers.host || '');
+  if (origin) {
+    const sameOrigin = origin === `http://${host}` || origin === `https://${host}`;
+    const extensionStatus =
+      /^chrome-extension:\/\//i.test(origin) &&
+      req.method === 'GET' &&
+      req.path === '/api/bootstrap';
+    if (sameOrigin || extensionStatus) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+    }
+  }
+  if (req.method === 'OPTIONS' && req.path.startsWith('/api')) {
     res.sendStatus(204);
     return;
   }
   next();
 });
 
-// Protect every API endpoint (not just Settings) once an Admin PIN is configured.
-// Bootstrap and unlock must stay reachable so the operator can authenticate.
+// Do not trust the source IP behind a tunnel: restrict /api to localhost Host
+// headers, unless a PIN is configured and the Host is explicitly allowed.
+const allowedHosts = new Set(
+  String(process.env.DESKWA_ALLOWED_HOSTS || '')
+    .split(',')
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean)
+);
 app.use('/api', (req, res, next) => {
-  const publicPaths = new Set(['/bootstrap', '/auth/unlock', '/auth/lock']);
+  const host = String(req.headers.host || '').toLowerCase();
+  const isLocalHost = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host);
+  if (!isLocalHost && (!isPinConfigured() || !allowedHosts.has(host))) {
+    res.status(403).json({
+      error: 'Host is not allowed. Use localhost, or set DESKWA_ALLOWED_HOSTS and an Admin PIN.',
+    });
+    return;
+  }
+  next();
+});
+
+// Protect every API endpoint once an Admin PIN is configured. Only unlock and
+// the minimal bootstrap status stay reachable without a session.
+app.use('/api', (req, res, next) => {
+  const publicPaths = new Set(['/bootstrap', '/auth/unlock']);
   if (publicPaths.has(req.path)) {
     next();
     return;
@@ -313,7 +346,7 @@ app.get('/webhook', (req, res) => {
 
 app.post('/webhook', async (req, res) => {
   // Verify Meta X-Hub-Signature-256 against the App Secret before acknowledging
-  const appSecret = getSetting('meta_app_secret').trim();
+  const appSecret = getSetting('meta_app_secret').trim() || String(process.env.META_APP_SECRET || '').trim();
   const signature = String(req.headers['x-hub-signature-256'] || '');
   const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody || Buffer.from('');
   if (!appSecret) {
@@ -435,6 +468,12 @@ app.get('/api/bootstrap', (req, res) => {
   const pinEnabled = isPinConfigured();
   const adminUnlocked = isAdminUnlocked(req);
 
+  // Locked clients (including the browser extension) receive only status, never business data
+  if (pinEnabled && !adminUnlocked) {
+    res.json({ appMode, pinEnabled, adminUnlocked });
+    return;
+  }
+
   res.json({
     appMode,
     hasMetaCredentials: hasMeta,
@@ -454,7 +493,7 @@ app.get('/api/bootstrap', (req, res) => {
 app.post('/api/auth/unlock', (req, res) => {
   const { pin } = req.body as { pin?: string };
   if (!isPinConfigured()) {
-    res.json({ unlocked: true, token: '' });
+    res.json({ unlocked: true });
     return;
   }
   const lock = getPinLockState();
@@ -482,12 +521,14 @@ app.post('/api/auth/unlock', (req, res) => {
   }
   clearPinFailures();
   const token = createAdminSession();
-  res.json({ unlocked: true, token });
+  setSessionCookie(res, token);
+  res.json({ unlocked: true });
 });
 
 app.post('/api/auth/lock', (req, res) => {
   const token = extractBearerToken(req);
   if (token) revokeAdminSession(token);
+  clearSessionCookie(res);
   res.json({ locked: true });
 });
 
@@ -498,6 +539,7 @@ app.post('/api/auth/pin', requireAdminPin, (req, res) => {
     setSetting('admin_pin_salt', '');
     clearPinFailures();
     revokeAdminSession();
+    clearSessionCookie(res);
     res.json({ ok: true, pinEnabled: false, message: 'Admin PIN removed. Dashboard is now open.' });
     return;
   }
@@ -511,7 +553,8 @@ app.post('/api/auth/pin', requireAdminPin, (req, res) => {
   setSetting('admin_pin_salt', salt);
   clearPinFailures();
   const token = createAdminSession();
-  res.json({ ok: true, pinEnabled: true, token, message: 'Admin PIN saved. Dashboard is now protected.' });
+  setSessionCookie(res, token);
+  res.json({ ok: true, pinEnabled: true, message: 'Admin PIN saved. Dashboard is now protected.' });
 });
 
 // ============================================================
@@ -555,12 +598,11 @@ app.post('/api/setup/complete', requireAdminPin, async (req, res) => {
   }
   if (apiVersion !== undefined) setSetting('meta_api_version', apiVersion.trim() || 'v27.0');
 
-  let sessionToken = '';
   if (adminPin && /^\d{4,8}$/.test(String(adminPin).trim())) {
     const { hash, salt } = hashPin(String(adminPin).trim());
     setSetting('admin_pin_hash', hash);
     setSetting('admin_pin_salt', salt);
-    sessionToken = createAdminSession();
+    setSessionCookie(res, createAdminSession());
   }
 
   setSetting('app_mode', 'live');
@@ -568,7 +610,6 @@ app.post('/api/setup/complete', requireAdminPin, async (req, res) => {
   res.json({
     ok: true,
     appMode: 'live',
-    token: sessionToken,
     verifyToken: getSetting('meta_verify_token'),
     message: 'Live Meta API settings saved.',
   });
@@ -613,7 +654,7 @@ app.get('/api/settings', requireAdminPin, (req, res) => {
     metaAccessTokenMasked: s.meta_access_token ? maskSecret(s.meta_access_token) : '',
     hasAccessToken: Boolean(s.meta_access_token),
     metaAppSecretMasked: s.meta_app_secret ? maskSecret(s.meta_app_secret) : '',
-    hasAppSecret: Boolean(s.meta_app_secret),
+    hasAppSecret: Boolean(s.meta_app_secret || process.env.META_APP_SECRET),
     metaVerifyToken: s.meta_verify_token || '',
     metaApiVersion: s.meta_api_version || 'v27.0',
     appMode: s.app_mode || 'setup',

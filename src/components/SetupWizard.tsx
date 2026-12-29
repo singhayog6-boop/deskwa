@@ -7,7 +7,7 @@ import {
   RefreshCw,
   MessageSquare,
 } from 'lucide-react';
-import { apiFetch, setAdminToken } from '../lib/api';
+import { apiFetch } from '../lib/api';
 
 interface SetupWizardProps {
   webhookUrl: string;
@@ -90,7 +90,6 @@ export function SetupWizard({ webhookUrl, onComplete, notify }: SetupWizardProps
           }),
         }
       );
-      if (res.token) setAdminToken(res.token);
       notify(res.message || 'Setup complete.', 'success');
       await onComplete();
     } catch (err) {

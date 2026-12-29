@@ -147,12 +147,13 @@ test.describe.serial('Prompt 2 safeguards', () => {
     expect(c.ok() || c.status() === 409).toBeTruthy();
     await openTab(page, 'Inbox');
     const backBtn = page.getByRole('button', { name: 'Back to conversations' });
-    await expect(page.locator('button', { hasText: 'Expired Window Contact' })).toHaveCount(1);
+    const contactBtn = page.locator('button:visible', { hasText: 'Expired Window Contact' }).first();
+    await expect(backBtn.or(contactBtn).first()).toBeVisible({ timeout: 5000 });
     if (await backBtn.isVisible()) {
       await backBtn.click();
       await expect(backBtn).toHaveCount(0);
     }
-    await page.locator('button:visible', { hasText: 'Expired Window Contact' }).first().click();
+    await contactBtn.click();
     const tplSelect = page.locator('select').filter({ has: page.locator('option', { hasText: 'Choose an Approved Template...' }) });
     const optionValue = await tplSelect.locator('option', { hasText: 'Prompt2 Mapping Tpl' }).first().getAttribute('value');
     await tplSelect.selectOption(optionValue);

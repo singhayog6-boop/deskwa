@@ -61,3 +61,8 @@
   - Failing-first evidence: 3 API tests + 2 e2e tests failed before fixes; all pass after.
   - Verification: `npm test` 14/14 PASS; `npm run test:e2e` 10/10 PASS (desktop + mobile); `npm run lint` PASS.
   - Commit: Prompt 2 fixes; no push.
+- Prompt 3 (security hardening):
+  - Failing-first evidence: 6 tests in `tests/security.test.mjs` failed before fixes (all-route auth/minimal status, Host header allowlist, HMAC env fallback, CORS, token privacy); lockout test passed already.
+  - Fixes: HttpOnly session cookie (`deskwa_session`), no token in JSON, minimal locked `/api/bootstrap` (status only), `/auth/lock` now requires session; Host header allowlist for `/api` (`DESKWA_ALLOWED_HOSTS` + PIN), localhost always allowed, `/webhook` reachable; same-origin CORS with extension-only minimal bootstrap allowance; HMAC fallback to `META_APP_SECRET`; authenticated CSV export button; Settings warning when no App Secret.
+  - Tests: `npm test` 21/21 PASS (incl. unauthenticated requests to all 41 `/api` routes); `npm run test:e2e` 15 PASS + 1 desktop-only skip (lock screen, wrong/correct PIN, CSV download, missing App Secret warning); `npm run lint` PASS.
+  - Commit: Prompt 3 fixes; no push.

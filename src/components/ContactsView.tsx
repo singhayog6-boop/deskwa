@@ -41,6 +41,22 @@ export function ContactsView({ notify }: ContactsViewProps) {
   const [importing, setImporting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  async function handleExportCsv() {
+    try {
+      const res = await fetch('/api/contacts/export', { credentials: 'same-origin' });
+      if (!res.ok) throw new Error('Could not export contacts.');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'deskwa-contacts.csv';
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Could not export contacts.', 'error');
+    }
+  }
+
   const loadContacts = useCallback(async () => {
     try {
       const qs = new URLSearchParams();
@@ -216,13 +232,14 @@ export function ContactsView({ notify }: ContactsViewProps) {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <a
-            href="/api/contacts/export"
-            className="px-3 py-2 rounded-lg bg-[#162228] hover:bg-[#202C33] border border-[#233138] text-xs font-medium text-[#E9EDEF] flex items-center gap-1.5 whitespace-nowrap"
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="px-3 py-2 rounded-lg bg-[#162228] hover:bg-[#202C33] border border-[#233138] text-xs font-medium text-[#E9EDEF] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export CSV</span>
-          </a>
+          </button>
           <button
             type="button"
             onClick={() => setImportOpen(true)}

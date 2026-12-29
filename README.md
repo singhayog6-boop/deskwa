@@ -38,9 +38,10 @@ A lightweight Manifest V3 extension lives in `extension/`.
 - **Live (real mode only)**: connect your real Meta WhatsApp Cloud API credentials in Setup/Settings, set the webhook to `/webhook`.
 
 ## Security
-- Server binds to `127.0.0.1` by default (`HOST` and `PORT` env vars override). Do not expose it to the internet without an Admin PIN and Meta App Secret.
-- Admin PIN (4–8 digits) protects **all** dashboard API endpoints, not just Settings. Sessions expire after 4 hours; 10 wrong attempts trigger a 15-minute lockout.
-- Meta App Secret is required to verify `X-Hub-Signature-256` on every incoming `/webhook` POST — unsigned or forged events are rejected.
+- Server binds to `127.0.0.1` by default (`HOST` and `PORT` env vars override). `/api` accepts localhost `Host` headers only, unless an Admin PIN is set and the host is listed in `DESKWA_ALLOWED_HOSTS`; `/webhook` stays reachable.
+- Admin PIN (4–8 digits) protects **all** dashboard API endpoints (except unlock and a minimal status endpoint with no business data). Sessions are `HttpOnly` cookies, expire after 4 hours; 10 wrong unlock attempts trigger a 15-minute lockout.
+- Meta App Secret (Settings or `META_APP_SECRET`) is required to verify `X-Hub-Signature-256` on every incoming `/webhook` POST against the raw body — unsigned or forged events are rejected.
+- CORS is same-origin by default; the bundled Chrome extension may read only the minimal status bootstrap.
 
 ## Project layout
 - `server.ts` — Express API + Vite dev middleware / static serve

@@ -1,15 +1,3 @@
-// In-memory Admin PIN Bearer token (never persisted in localStorage/sessionStorage)
-let adminToken = '';
-
-
-export function setAdminToken(token: string): void {
-  adminToken = token;
-}
-
-export function clearAdminToken(): void {
-  adminToken = '';
-}
-
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -29,13 +17,9 @@ export async function apiFetch<T = unknown>(
     ...((options.headers as Record<string, string>) || {}),
   };
 
-  if (adminToken) {
-    headers.Authorization = `Bearer ${adminToken}`;
-  }
-
   let res: Response;
   try {
-    res = await fetch(path, { ...options, headers });
+    res = await fetch(path, { ...options, headers, credentials: 'same-origin' });
   } catch {
     throw new ApiError('Could not reach the server. Please check your connection and try again.', 0);
   }

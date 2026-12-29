@@ -230,24 +230,34 @@ test('keyword rule triggers auto-reply on inbound', async () => {
 test('PIN lock protects entire API', async () => {
   const set = await env.api('POST', '/api/auth/pin', { newPin: '2468' }, authToken);
   assert.equal(set.status, 200);
-  const session = set.json.token;
+  assert.equal(set.json.token, undefined);
+  const noAuth = (method, p, body) => fetch(env.base + p, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
 
-  assert.equal((await env.api('GET', '/api/contacts')).status, 401);
-  assert.equal((await env.api('POST', '/api/broadcast/send', { templateId: 1, source: 'tag' })).status, 401);
-  assert.equal((await env.api('GET', '/api/templates')).status, 401);
-  assert.equal((await env.api('GET', '/api/settings')).status, 401);
+  assert.equal((await noAuth('GET', '/api/contacts')).status, 401);
+  assert.equal((await noAuth('POST', '/api/broadcast/send', { templateId: 1, source: 'tag' })).status, 401);
+  assert.equal((await noAuth('GET', '/api/templates')).status, 401);
+  assert.equal((await noAuth('GET', '/api/settings')).status, 401);
 
-  const wrong = await env.api('POST', '/api/auth/unlock', { pin: '0000' });
+  const wrong = await noAuth('POST', '/api/auth/unlock', { pin: '0000' });
   assert.equal(wrong.status, 401);
-  const right = await env.api('POST', '/api/auth/unlock', { pin: '2468' });
+  const right = await noAuth('POST', '/api/auth/unlock', { pin: '2468' });
   assert.equal(right.status, 200);
-  assert.equal(right.json.unlocked, true);
-  assert.equal((await env.api('GET', '/api/contacts', undefined, right.json.token)).status, 200);
+  const cookie = (right.headers.get('set-cookie') || '').split(';')[0];
+  assert.ok(cookie);
+  const authed = await fetch(env.base + '/api/contacts', { headers: { Cookie: cookie } });
+  assert.equal(authed.status, 200);
 
-  const removed = await env.api('POST', '/api/auth/pin', { remove: true }, right.json.token);
+  const removed = await fetch(env.base + '/api/auth/pin', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ remove: true }),
+  });
   assert.equal(removed.status, 200);
-  assert.equal((await env.api('GET', '/api/contacts')).status, 200);
-  assert.ok(session);
+  assert.equal((await noAuth('GET', '/api/contacts')).status, 200);
 });
 
 // Prompt 2B: never send sample values, skip incomplete CSV rows, require tag mappings
