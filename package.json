@@ -6,7 +6,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/<owner>/deskwa.git"
+    "url": "https://github.com/singhayog6-boop/deskwa.git"
   },
   "engines": {
     "node": ">=22.12.0"
