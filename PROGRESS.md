@@ -106,3 +106,5 @@
   - `tests/e2e/prompt6.spec.mjs`: fixed mobile inbox auto-select race (wait for list-or-chat, click Back if chat, then list→chat→Back).
   - `tests/e2e/dashboard.spec.mjs`: wait for bootstrap loading state before checking setup screen.
   - Verified locally: `npm ci --ignore-scripts` + `better-sqlite3` loads, `npm run test:e2e` 26 PASS / 2 skipped.
+  - Hardened `openTab` in all 4 e2e specs against mobile shell bootstrap visibility race.
+  - Pushed to PUBLIC repo `singhayog6-boop/deskwa` (no force-push); CI run verified on Node 22/24 × Ubuntu/Windows.
