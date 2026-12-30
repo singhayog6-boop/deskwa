@@ -37,8 +37,12 @@ async function ensureSetup(request) {
 
 async function openTab(page, tab) {
   const mobileMenu = page.getByRole('button', { name: 'Open navigation' });
+  const navButton = page.locator('nav:visible button', { hasText: tab }).first();
+  // Wait for shell bootstrap to render before checking visibility
+  await expect(mobileMenu.or(navButton)).toBeVisible({ timeout: 15000 });
   if (await mobileMenu.isVisible()) await mobileMenu.click();
-  await page.locator('nav:visible button', { hasText: tab }).click();
+  await expect(navButton).toBeVisible({ timeout: 10000 });
+  await navButton.click();
 }
 
 test.describe.serial('Prompt 2 safeguards', () => {
