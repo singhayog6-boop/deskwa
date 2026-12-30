@@ -52,6 +52,9 @@ test('1+3: extension status uses real fields, handles locked state, and bootstra
     assert.ok(popup.includes(field), `popup reads real field ${field}`);
   }
   assert.ok(/pinEnabled/.test(popup) && /adminUnlocked/.test(popup), 'popup handles locked state');
+  assert.ok(/appMode === 'setup'/.test(popup), 'popup handles setup state');
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'extension/manifest.json'), 'utf8').replace(/^\uFEFF/, ''));
+  assert.equal(manifest.version, '1.0.1');
 
   const boot = await env.api('GET', '/api/bootstrap');
   assert.ok(Number.isInteger(boot.json.port), 'bootstrap exposes port');

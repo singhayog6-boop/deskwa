@@ -1,7 +1,7 @@
 ﻿{
   "manifest_version": 3,
   "name": "DeskWA Companion",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Quick launcher and live status for your local DeskWA WhatsApp Business Dashboard.",
   "action": {
     "default_title": "Open DeskWA",

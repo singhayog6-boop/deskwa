@@ -46,9 +46,17 @@ async function refresh() {
       return;
     }
 
+    if (data.appMode === 'setup') {
+      setStatus(true, `Setup needed — ${data.businessName || 'DeskWA'}`);
+      setStats({ sent: '-', spend: '-', contacts: '-', pending: '-' });
+      document.getElementById('err').textContent =
+        'Open DeskWA and complete the Meta Cloud API setup to see live stats.';
+      return;
+    }
+
     const a = data.analytics || {};
     const symbol = data.currencySymbol || '₹';
-    setStatus(true, `Online — ${data.businessName || 'DeskWA'} (${data.appMode || 'mode'})`);
+    setStatus(true, `Online — ${data.businessName || 'DeskWA'} (${data.port || 3000})`);
     setStats({
       sent: String(a.messagesToday?.total ?? 0),
       spend: `${symbol}${Number(a.todaySpendInr ?? 0).toFixed(2)}`,
