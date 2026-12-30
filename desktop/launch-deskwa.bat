@@ -18,7 +18,7 @@ if errorlevel 1 (
 )
 
 if not exist "node_modules" (
-  echo [DeskWA] Installing dependencies (first run)...
+  echo [DeskWA] Installing dependencies on first run...
   call npm install
   if errorlevel 1 (
     echo [ERROR] npm install failed.

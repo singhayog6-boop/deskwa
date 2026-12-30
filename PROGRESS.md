@@ -96,3 +96,8 @@
   - Fix: hardened `tests/e2e/prompt6.spec.mjs` mobile inbox flow for auto-select race.
   - Added `MANUAL_TEST.md` for owner real-Meta/public-webhook test.
   - Commit: verification + MANUAL_TEST; no push.
+- Prompt 10 prep (Windows launcher fix + extension v1.0.1):
+  - Fixed real Windows launcher bug in `desktop/launch-deskwa.bat`: unescaped `(first run)` inside `if not exist "node_modules" (` caused cmd parser error `... was unexpected at this time.` on double-click. Interactive `RUN-DESKWA.bat` now PASS (port 3000 listening, HTML 200, setup bootstrap).
+  - Updated `extension/` to v1.0.1 (setup state, locked state, custom PORT display); added `extension/README.md`; Desktop package `DeskWA-Companion-v1.0.1.zip` + extracted folder + `DeskWA.lnk` shortcut created on Desktop.
+  - Verification: `npm run lint` PASS, `npm test` 43/43 PASS, interactive Windows launcher PASS.
+  - Commit: extension update & launcher fix; no push.

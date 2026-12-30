@@ -80,6 +80,9 @@ test('2: Node >=22.12 engines, .nvmrc, README, launchers and npm start build fir
   for (const f of ['desktop/launch-deskwa.bat', 'desktop/launch-deskwa.ps1']) {
     assert.match(fs.readFileSync(path.join(ROOT, f), 'utf8'), /22\.12/);
   }
+  // Unescaped parentheses inside cmd IF blocks break batch parsing
+  const bat = fs.readFileSync(path.join(ROOT, 'desktop/launch-deskwa.bat'), 'utf8');
+  assert.ok(!/\(first run\)/.test(bat), 'no unescaped parens in IF block echo');
 });
 
 test('3: PORT env is respected by server', async () => {
