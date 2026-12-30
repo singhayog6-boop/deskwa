@@ -101,3 +101,8 @@
   - Updated `extension/` to v1.0.1 (setup state, locked state, custom PORT display); added `extension/README.md`; Desktop package `DeskWA-Companion-v1.0.1.zip` + extracted folder + `DeskWA.lnk` shortcut created on Desktop.
   - Verification: `npm run lint` PASS, `npm test` 43/43 PASS, interactive Windows launcher PASS.
   - Commit: extension update & launcher fix; no push.
+- Prompt 10 (CI fixes):
+  - `.github/workflows/ci.yml`: `npm ci --ignore-scripts` (better-sqlite3 ships N-API prebuilds; avoids node-gyp rebuild failure on Windows Node 22 where VS18 detection fails).
+  - `tests/e2e/prompt6.spec.mjs`: fixed mobile inbox auto-select race (wait for list-or-chat, click Back if chat, then list→chat→Back).
+  - `tests/e2e/dashboard.spec.mjs`: wait for bootstrap loading state before checking setup screen.
+  - Verified locally: `npm ci --ignore-scripts` + `better-sqlite3` loads, `npm run test:e2e` 26 PASS / 2 skipped.

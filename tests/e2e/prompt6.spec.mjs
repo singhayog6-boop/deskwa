@@ -77,13 +77,11 @@ test.describe.serial('Prompt 6 UI checks', () => {
     const contactButton = page.locator('button:visible', { hasText: 'Mobile Buyer' }).first();
 
     // Mobile may auto-select the first contact (chat view) or show the list.
-    await expect(async () => {
-      if (!(await back.isVisible())) return;
+    await expect(contactButton.or(back)).toBeVisible({ timeout: 15000 });
+    if (await back.isVisible()) {
       await back.click();
-      await expect(back).toBeHidden({ timeout: 1500 });
-    }).toPass({ timeout: 10000 });
-
-    await expect(contactButton).toBeVisible({ timeout: 10000 });
+    }
+    await expect(contactButton).toBeVisible({ timeout: 15000 });
     await contactButton.click();
     await expect(page.getByRole('heading', { name: 'Mobile Buyer' })).toBeVisible({ timeout: 10000 });
     await expect(back).toBeVisible();

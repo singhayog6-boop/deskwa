@@ -29,6 +29,10 @@ test.describe.serial('DeskWA UI', () => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto('/');
+    // Wait for initial bootstrap to finish (loading state first, then setup or dashboard)
+    await expect(
+      page.getByText('Meta Cloud API Setup').or(page.getByRole('heading', { name: 'Home Overview' }))
+    ).toBeVisible({ timeout: 15000 });
     const setupVisible = await page.getByText('Meta Cloud API Setup').isVisible();
     if (setupVisible) {
       await page.getByPlaceholder('e.g., Your Business Name').fill('UI Test Business');
