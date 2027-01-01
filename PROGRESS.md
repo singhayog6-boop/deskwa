@@ -114,5 +114,7 @@
   - Fixed Medium #20–#25: replaced 6 empty catch blocks with structured `console.warn` logging, preserving existing retry/UI behavior.
   - Fixed Low #38: `.env.example` now documents `GEMINI_API_KEY=` placeholder.
   - Confirmed false positives: #1 (SQL `dateFilter` is a hardcoded boolean literal; values bound), #33–#37 (no real duplicated logic in current HEAD).
-  - Not done: #4–#7, #14–#18 (complexity-only refactors of large route/UI handlers; stale line refs; deferred under small-changes rule), #26–#32 (module splitting, Low).
-  - Verification: `npm run lint` PASS, `npm run build` PASS, `npm test` 45/45 PASS, `npm run test:e2e` 26 PASS / 2 skipped.
+  - Additional pending refactors completed (small/behavior-preserving): #4 setup/complete extracted to `applySetupSettings`; #5 settings/connection extracted to `applyConnectionSettings`; #6 templates POST extracted to `prepareTemplateSubmission`; #7 inbox send extracted to `sendInboxTemplate`/`sendInboxText`; #14 App.tsx split into `src/components/AppShell.tsx` (LockScreen/AppSidebar/AppHeader/ActiveTabContent).
+  - Still not done (deferred, large structural/risk): #15-#18 (BroadcastView/InboxView/SettingsView decomposition), #26-#32 (oversized module splits). These need dedicated refactor passes with visual/manual QA.
+  - NOT TESTED (requires owner/real credentials): real Meta Cloud API send/receive/template sync with live credentials; public HTTPS webhook delivery from Meta; manual browser click-through beyond Playwright; Windows installer-style packaging (N/A). See `MANUAL_TEST.md`.
+  - Verification: `npm run lint` PASS, `npm test` 45/45 PASS, `npm run test:e2e` 26 PASS / 2 skipped.

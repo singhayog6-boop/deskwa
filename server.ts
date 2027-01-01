@@ -596,45 +596,41 @@ app.post('/api/auth/pin', requireAdminPin, (req, res) => {
 // SETUP WIZARD (real Meta connection)
 // ============================================================
 
-app.post('/api/setup/complete', requireAdminPin, async (req, res) => {
-  const {
-    businessName,
-    phoneNumberId,
-    wabaId,
-    accessToken,
-    appSecret,
-    verifyToken,
-    apiVersion,
-    adminPin,
-  } = req.body as {
-    businessName?: string;
-    phoneNumberId?: string;
-    wabaId?: string;
-    accessToken?: string;
-    appSecret?: string;
-    verifyToken?: string;
-    apiVersion?: string;
-    adminPin?: string;
-  };
+interface SetupCompleteBody {
+  businessName?: string;
+  phoneNumberId?: string;
+  wabaId?: string;
+  accessToken?: string;
+  appSecret?: string;
+  verifyToken?: string;
+  apiVersion?: string;
+  adminPin?: string;
+}
 
-  if (businessName !== undefined) setSetting('business_name', businessName.trim() || 'My Business');
-  if (phoneNumberId !== undefined) setSetting('meta_phone_number_id', phoneNumberId.trim());
-  if (wabaId !== undefined) setSetting('meta_waba_id', wabaId.trim());
-  if (accessToken !== undefined && accessToken.trim() && !accessToken.includes('*')) {
-    setSetting('meta_access_token', accessToken.trim());
+function applySetupSettings(body: SetupCompleteBody): void {
+  if (body.businessName !== undefined) setSetting('business_name', body.businessName.trim() || 'My Business');
+  if (body.phoneNumberId !== undefined) setSetting('meta_phone_number_id', body.phoneNumberId.trim());
+  if (body.wabaId !== undefined) setSetting('meta_waba_id', body.wabaId.trim());
+  if (body.accessToken !== undefined && body.accessToken.trim() && !body.accessToken.includes('*')) {
+    setSetting('meta_access_token', body.accessToken.trim());
   }
-  if (appSecret !== undefined && appSecret.trim() && !appSecret.includes('*')) {
-    setSetting('meta_app_secret', appSecret.trim());
+  if (body.appSecret !== undefined && body.appSecret.trim() && !body.appSecret.includes('*')) {
+    setSetting('meta_app_secret', body.appSecret.trim());
   }
-  if (verifyToken !== undefined && verifyToken.trim()) {
-    setSetting('meta_verify_token', verifyToken.trim());
+  if (body.verifyToken !== undefined && body.verifyToken.trim()) {
+    setSetting('meta_verify_token', body.verifyToken.trim());
   } else if (!getSetting('meta_verify_token')) {
     setSetting('meta_verify_token', `deskwa_${crypto.randomBytes(6).toString('hex')}`);
   }
-  if (apiVersion !== undefined) setSetting('meta_api_version', apiVersion.trim() || 'v27.0');
+  if (body.apiVersion !== undefined) setSetting('meta_api_version', body.apiVersion.trim() || 'v27.0');
+}
 
-  if (adminPin && /^\d{4,8}$/.test(String(adminPin).trim())) {
-    const { hash, salt } = hashPin(String(adminPin).trim());
+app.post('/api/setup/complete', requireAdminPin, async (req, res) => {
+  const body = req.body as SetupCompleteBody;
+  applySetupSettings(body);
+
+  if (body.adminPin && /^\d{4,8}$/.test(String(body.adminPin).trim())) {
+    const { hash, salt } = hashPin(String(body.adminPin).trim());
     setSetting('admin_pin_hash', hash);
     setSetting('admin_pin_salt', salt);
     setSessionCookie(res, createAdminSession());
@@ -702,33 +698,25 @@ app.get('/api/settings', requireAdminPin, (req, res) => {
   });
 });
 
+function applyConnectionSettings(body: Record<string, string | undefined>): void {
+  if (body.businessName !== undefined) setSetting('business_name', body.businessName.trim() || 'My Business');
+  if (body.metaPhoneNumberId !== undefined) setSetting('meta_phone_number_id', body.metaPhoneNumberId.trim());
+  if (body.metaWabaId !== undefined) setSetting('meta_waba_id', body.metaWabaId.trim());
+  if (body.metaAccessToken !== undefined && body.metaAccessToken.trim() && !body.metaAccessToken.includes('*')) {
+    setSetting('meta_access_token', body.metaAccessToken.trim());
+  }
+  if (body.metaAppSecret !== undefined && body.metaAppSecret.trim() && !body.metaAppSecret.includes('*')) {
+    setSetting('meta_app_secret', body.metaAppSecret.trim());
+  }
+  if (body.metaVerifyToken !== undefined) setSetting('meta_verify_token', body.metaVerifyToken.trim());
+  if (body.metaApiVersion !== undefined) setSetting('meta_api_version', body.metaApiVersion.trim() || 'v27.0');
+  if (body.appMode === 'live' || body.appMode === 'setup') {
+    setSetting('app_mode', body.appMode);
+  }
+}
+
 app.put('/api/settings/connection', requireAdminPin, (req, res) => {
-  const {
-    businessName,
-    metaPhoneNumberId,
-    metaWabaId,
-    metaAccessToken,
-    metaAppSecret,
-    metaVerifyToken,
-    metaApiVersion,
-    appMode,
-  } = req.body as Record<string, string | undefined>;
-
-  if (businessName !== undefined) setSetting('business_name', businessName.trim() || 'My Business');
-  if (metaPhoneNumberId !== undefined) setSetting('meta_phone_number_id', metaPhoneNumberId.trim());
-  if (metaWabaId !== undefined) setSetting('meta_waba_id', metaWabaId.trim());
-  if (metaAccessToken !== undefined && metaAccessToken.trim() && !metaAccessToken.includes('*')) {
-    setSetting('meta_access_token', metaAccessToken.trim());
-  }
-  if (metaAppSecret !== undefined && metaAppSecret.trim() && !metaAppSecret.includes('*')) {
-    setSetting('meta_app_secret', metaAppSecret.trim());
-  }
-  if (metaVerifyToken !== undefined) setSetting('meta_verify_token', metaVerifyToken.trim());
-  if (metaApiVersion !== undefined) setSetting('meta_api_version', metaApiVersion.trim() || 'v27.0');
-  if (appMode === 'live' || appMode === 'setup') {
-    setSetting('app_mode', appMode);
-  }
-
+  applyConnectionSettings(req.body as Record<string, string | undefined>);
   res.json({ ok: true, message: 'Connection settings saved.' });
 });
 
@@ -814,25 +802,39 @@ app.get('/api/templates', (_req, res) => {
   res.json({ templates: enriched });
 });
 
-app.post('/api/templates', async (req, res) => {
-  const { displayName, displayText, category, language } = req.body as {
-    displayName?: string;
-    displayText?: string;
-    category?: TemplateCategory;
-    language?: string;
-  };
-
+function prepareTemplateSubmission(body: {
+  displayName?: string;
+  displayText?: string;
+  category?: TemplateCategory;
+  language?: string;
+}):
+  | { error: string }
+  | {
+      slug: string;
+      label: string;
+      trimmedText: string;
+      lang: string;
+      metaBody: string;
+      variableMap: TemplateVariableItem[];
+      finalCategory: TemplateCategory;
+    } {
+  const { displayName, displayText, category, language } = body;
   if (!displayText || displayText.trim().length < 5) {
-    res.status(400).json({ error: 'Please write a message of at least 5 characters.' });
-    return;
+    return { error: 'Please write a message of at least 5 characters.' };
   }
 
   const trimmedText = displayText.trim();
   if (/^\{\{[^}]+\}\}/.test(trimmedText) || /\{\{[^}]+\}\}$/.test(trimmedText)) {
-    res.status(400).json({
-      error: 'Meta rejects templates that start or end directly with a variable. Add a few words before and after each field.',
-    });
-    return;
+    return {
+      error:
+        'Meta rejects templates that start or end directly with a variable. Add a few words before and after each field.',
+    };
+  }
+  if (category === 'authentication') {
+    return {
+      error:
+        'Authentication templates have a fixed Meta preset format (verification code, OTP button, security/expiration components) and cannot be created from the free-form composer. Create them in Meta Business Manager and use Template Sync to import them.',
+    };
   }
 
   const lang = (language || 'en_US').trim();
@@ -845,19 +847,23 @@ app.post('/api/templates', async (req, res) => {
 
   const { metaBody, variableMap } = convertDisplayTextToMeta(trimmedText);
   const detected = detectTemplateCategory(displayText);
-  if (category === 'authentication') {
-    res.status(400).json({
-      error:
-        'Authentication templates have a fixed Meta preset format (verification code, OTP button, security/expiration components) and cannot be created from the free-form composer. Create them in Meta Business Manager and use Template Sync to import them.',
-    });
-    return;
-  }
   const finalCategory: TemplateCategory =
     category === 'marketing' || category === 'utility'
       ? category
       : detected.category === 'authentication'
         ? 'utility'
         : detected.category;
+
+  return { slug, label, trimmedText, lang, metaBody, variableMap, finalCategory };
+}
+
+app.post('/api/templates', async (req, res) => {
+  const draft = prepareTemplateSubmission(req.body);
+  if ('error' in draft) {
+    res.status(400).json({ error: draft.error });
+    return;
+  }
+  const { slug, label, trimmedText, lang, metaBody, variableMap, finalCategory } = draft;
 
   const submitResult = await submitTemplateToMeta({
     name: slug,
@@ -880,7 +886,7 @@ app.post('/api/templates', async (req, res) => {
     .run(
       slug,
       label,
-      displayText.trim(),
+      trimmedText,
       metaBody,
       JSON.stringify(variableMap),
       finalCategory,
@@ -1267,95 +1273,79 @@ app.get('/api/inbox/:phone/messages', (req, res) => {
   });
 });
 
-app.post('/api/inbox/:phone/send', async (req, res) => {
-  const phone = String(req.params.phone || '').replace(/\D/g, '');
-  const { body, templateId, variableValues } = req.body as {
-    body?: string;
-    templateId?: number;
-    variableValues?: string[];
-  };
+interface InboxContactRow {
+  id: number;
+  phone: string;
+  name: string;
+  is_blocked: number;
+  last_customer_msg_at: string | null;
+}
 
-  const contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(phone) as
-    | { id: number; phone: string; name: string; is_blocked: number; last_customer_msg_at: string | null }
+async function sendInboxTemplate(
+  phone: string,
+  templateId: number,
+  variableValues: string[] | undefined,
+  pauseUntil: string
+): Promise<{ error: string } | { ok: true; aiPausedUntil: string; status: string }> {
+  const tpl = db.prepare('SELECT * FROM templates WHERE id = ?').get(templateId) as
+    | { id: number; name: string; meta_body: string; variable_map: string; language: string; category: string; status: string }
     | undefined;
-  if (!contact) {
-    res.status(404).json({ error: 'Contact not found.' });
-    return;
+  if (!tpl || tpl.status !== 'APPROVED') {
+    return { error: 'Select an Approved Template to message outside the 24-hour window.' };
   }
 
-  if (contact.is_blocked === 1) {
-    res.status(400).json({ error: 'This customer has opted out (STOP). Respecting their opt-out preference.' });
-    return;
+  let tplVars: TemplateVariableItem[] = [];
+  try { tplVars = JSON.parse(tpl.variable_map || '[]'); } catch { tplVars = []; }
+  const vars = Array.isArray(variableValues) ? variableValues : [];
+  const missingVars = tplVars.filter((_v, idx) => !String(vars[idx] ?? '').trim()).map((v) => v.label);
+  if (missingVars.length > 0) {
+    return { error: `Fill every template variable before sending: ${missingVars.join(', ')}.` };
+  }
+  const rendered = renderTemplateWithValues(tpl.meta_body, vars);
+  const sendRes = await sendTemplateMessage({
+    toPhone: phone,
+    templateName: tpl.name,
+    language: tpl.language || 'en_US',
+    variableValues: vars,
+  });
+  if (!sendRes.ok) {
+    return { error: sendRes.error || 'Could not send template message.' };
   }
 
-  const pauseUntil = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
+  const { costInr } = calculateOutboundMessageCost(tpl.category);
+  const status = 'sent';
+  db.prepare(
+    `INSERT INTO messages (contact_phone, direction, body, category, cost_inr, meta_msg_id, status, template_id, sender_type, created_at)
+     VALUES (?, 'outbound', ?, ?, ?, ?, ?, ?, 'human', ?)`
+  ).run(phone, rendered, tpl.category, costInr, sendRes.metaMsgId, status, tpl.id, new Date().toISOString());
 
-  // Case A: Template send (allowed anytime, required after 24h)
-  if (templateId) {
-    const tpl = db.prepare('SELECT * FROM templates WHERE id = ?').get(Number(templateId)) as
-      | { id: number; name: string; meta_body: string; variable_map: string; language: string; category: string; status: string }
-      | undefined;
-    if (!tpl || tpl.status !== 'APPROVED') {
-      res.status(400).json({ error: 'Select an Approved Template to message outside the 24-hour window.' });
-      return;
-    }
+  // Pause AI for 2 hours after manual human reply
+  db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE phone = ?').run(pauseUntil, phone);
+  return { ok: true, aiPausedUntil: pauseUntil, status };
+}
 
-    let tplVars: TemplateVariableItem[] = [];
-    try { tplVars = JSON.parse(tpl.variable_map || '[]'); } catch { tplVars = []; }
-    const vars = Array.isArray(variableValues) ? variableValues : [];
-    const missingVars = tplVars.filter((_v, idx) => !String(vars[idx] ?? '').trim()).map((v) => v.label);
-    if (missingVars.length > 0) {
-      res.status(400).json({ error: `Fill every template variable before sending: ${missingVars.join(', ')}.` });
-      return;
-    }
-    const rendered = renderTemplateWithValues(tpl.meta_body, vars);
-    const sendRes = await sendTemplateMessage({
-      toPhone: phone,
-      templateName: tpl.name,
-      language: tpl.language || 'en_US',
-      variableValues: vars,
-    });
-    if (!sendRes.ok) {
-      res.status(400).json({ error: sendRes.error || 'Could not send template message.' });
-      return;
-    }
-
-    const { costInr } = calculateOutboundMessageCost(tpl.category);
-    const status = 'sent';
-    db.prepare(
-      `INSERT INTO messages (contact_phone, direction, body, category, cost_inr, meta_msg_id, status, template_id, sender_type, created_at)
-       VALUES (?, 'outbound', ?, ?, ?, ?, ?, ?, 'human', ?)`
-    ).run(phone, rendered, tpl.category, costInr, sendRes.metaMsgId, status, tpl.id, new Date().toISOString());
-
-    // Pause AI for 2 hours after manual human reply
-    db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE phone = ?').run(pauseUntil, phone);
-
-    res.json({ ok: true, aiPausedUntil: pauseUntil, status });
-    return;
-  }
-
-  // Case B: Plain text reply (check 24h free window)
+async function sendInboxText(
+  phone: string,
+  body: string | undefined,
+  contact: InboxContactRow,
+  pauseUntil: string
+): Promise<{ error: string } | { ok: true; aiPausedUntil: string; usedFreeQuota: boolean; costInr: number; status: string }> {
   const text = String(body || '').trim();
   if (!text) {
-    res.status(400).json({ error: 'Type a message before sending.' });
-    return;
+    return { error: 'Type a message before sending.' };
   }
-
   const withinWindow =
     contact.last_customer_msg_at &&
     Date.now() - new Date(contact.last_customer_msg_at).getTime() < 24 * 3600 * 1000;
-
   if (!withinWindow) {
-    res.status(400).json({
+    return {
       error: 'The 24-hour reply window has expired. Choose an Approved Template to message this customer.',
-    });
-    return;
+    };
   }
 
   const sendRes = await sendTextMessage(phone, text);
   if (!sendRes.ok) {
-    res.status(400).json({ error: sendRes.error || 'Could not send message.' });
-    return;
+    return { error: sendRes.error || 'Could not send message.' };
   }
 
   const { costInr, usedFreeQuota } = calculateOutboundMessageCost('service');
@@ -1367,8 +1357,38 @@ app.post('/api/inbox/:phone/send', async (req, res) => {
 
   // Automatically pause AI auto-reply for 2 hours after manual human reply
   db.prepare('UPDATE contacts SET ai_paused_until = ? WHERE phone = ?').run(pauseUntil, phone);
+  return { ok: true, aiPausedUntil: pauseUntil, usedFreeQuota, costInr, status };
+}
 
-  res.json({ ok: true, aiPausedUntil: pauseUntil, usedFreeQuota, costInr, status });
+app.post('/api/inbox/:phone/send', async (req, res) => {
+  const phone = String(req.params.phone || '').replace(/\D/g, '');
+  const { body, templateId, variableValues } = req.body as {
+    body?: string;
+    templateId?: number;
+    variableValues?: string[];
+  };
+
+  const contact = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(phone) as
+    | InboxContactRow
+    | undefined;
+  if (!contact) {
+    res.status(404).json({ error: 'Contact not found.' });
+    return;
+  }
+  if (contact.is_blocked === 1) {
+    res.status(400).json({ error: 'This customer has opted out (STOP). Respecting their opt-out preference.' });
+    return;
+  }
+
+  const pauseUntil = new Date(Date.now() + 2 * 3600 * 1000).toISOString();
+  const result = templateId
+    ? await sendInboxTemplate(phone, Number(templateId), variableValues, pauseUntil)
+    : await sendInboxText(phone, body, contact, pauseUntil);
+  if ('error' in result) {
+    res.status(400).json({ error: result.error });
+    return;
+  }
+  res.json(result);
 });
 
 app.post('/api/inbox/:phone/resume-ai', (req, res) => {
