@@ -4,6 +4,12 @@ DeskWA is a local WhatsApp Business dashboard for the **official Meta WhatsApp C
 
 > **Not affiliated with or endorsed by Meta or WhatsApp.** WhatsApp and Meta are trademarks of their respective owners. You are responsible for complying with [WhatsApp Business Platform policies](https://business.whatsapp.com/policy), [Meta Platform Terms](https://developers.facebook.com/terms/), and applicable laws. Only message people who have given valid opt-in and honor opt-out requests.
 
+## Project status
+
+- **Local automated checks:** lint, build, unit/integration tests, and Playwright E2E pass in CI (Node 22/24, Ubuntu + Windows).
+- **Real Meta testing:** requires your own Meta WhatsApp Cloud API credentials and a public HTTPS webhook URL. Use `MANUAL_TEST.md` for the owner-run live checklist.
+- **Scope:** local desktop dashboard (single machine). Not a hosted SaaS product.
+
 ## What it does
 
 - **Inbox**: reply to customers inside the 24-hour WhatsApp customer service window; use approved templates to start/restart conversations outside the window.

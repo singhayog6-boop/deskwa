@@ -41,5 +41,25 @@
     "typescript": "^5.8.3",
     "vite": "^8.3.0"
   },
-  "description": "DeskWA - WhatsApp Business Dashboard (official Meta Cloud API). Inbox, templates, broadcasts, contacts, automation, and billing guardrails."
+  "description": "Local-first WhatsApp Business dashboard for the official Meta WhatsApp Cloud API. Manage inbox, templates, broadcasts, contacts, automation, and spend guardrails from one desktop app.",
+  "author": "Aayog Singh",
+  "homepage": "https://github.com/singhayog6-boop/deskwa#readme",
+  "bugs": {
+    "url": "https://github.com/singhayog6-boop/deskwa/issues"
+  },
+  "keywords": [
+    "whatsapp",
+    "whatsapp-business",
+    "meta-cloud-api",
+    "whatsapp-cloud-api",
+    "dashboard",
+    "inbox",
+    "broadcast",
+    "templates",
+    "nodejs",
+    "react",
+    "sqlite",
+    "typescript",
+    "local-first"
+  ]
 }
