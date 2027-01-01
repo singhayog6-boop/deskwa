@@ -16,7 +16,7 @@
     "build": "vite build",
     "start": "npm run build && node --experimental-strip-types server.ts",
     "lint": "tsc --noEmit",
-    "test": "node --import tsx --test tests/api.test.mjs tests/security.test.mjs tests/prompt4.test.mjs tests/prompt5.test.mjs tests/prompt6.test.mjs tests/prompt7.test.mjs",
+    "test": "node --import tsx --test tests/api.test.mjs tests/security.test.mjs tests/prompt4.test.mjs tests/prompt5.test.mjs tests/prompt6.test.mjs tests/prompt7.test.mjs tests/refactor.test.mjs",
     "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {

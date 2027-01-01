@@ -190,6 +190,114 @@ function pendingCampaignBudgetGuard(campaignId: number): {
   };
 }
 
+interface CampaignWorkerTemplate {
+  id: number;
+  name: string;
+  meta_body: string;
+  language: string;
+  category: string;
+}
+
+interface CampaignWorkerRecipient {
+  id: number;
+  phone: string;
+  name: string;
+  variables_json: string;
+}
+
+// Enforce daily budget on every outbound send (including resumed/retried campaigns).
+// Returns true if the worker should stop.
+function enforceCampaignBudget(campaignId: number, effectiveRate: number): boolean {
+  const guard = getDailyBudgetGuard(effectiveRate);
+  if (!guard.exceedsBudget || guard.enforcement !== 'block') return false;
+  db.prepare(
+    "UPDATE campaign_recipients SET status = 'failed', error_reason = ?, updated_at = ? WHERE campaign_id = ? AND status = 'pending'"
+  ).run('Daily budget cap reached.', new Date().toISOString(), campaignId);
+  db.prepare("UPDATE campaigns SET status = 'paused' WHERE id = ? AND status = 'running'").run(campaignId);
+  recomputeCampaignCounts(campaignId);
+  return true;
+}
+
+async function sendCampaignRecipient(
+  campaignId: number,
+  tpl: CampaignWorkerTemplate,
+  recipient: CampaignWorkerRecipient,
+  effectiveRate: number
+): Promise<void> {
+  let vars: string[] = [];
+  try {
+    vars = JSON.parse(recipient.variables_json || '[]');
+  } catch {
+    vars = [];
+  }
+  const renderedBody = renderTemplateWithValues(tpl.meta_body, vars);
+
+  // Re-check opt-out immediately before sending
+  const contactCheck = db
+    .prepare('SELECT is_blocked FROM contacts WHERE phone = ?')
+    .get(recipient.phone) as { is_blocked: number } | undefined;
+  if (contactCheck?.is_blocked === 1) {
+    db.prepare(
+      "UPDATE campaign_recipients SET status = 'failed', error_reason = 'Recipient opted out (STOP).', updated_at = ? WHERE id = ?"
+    ).run(new Date().toISOString(), recipient.id);
+    recomputeCampaignCounts(campaignId);
+    return;
+  }
+
+  // Claim the recipient before calling Meta so a crash mid-send can be
+  // identified as "unknown" on restart instead of being sent twice.
+  const claim = db
+    .prepare("UPDATE campaign_recipients SET status = 'sending', updated_at = ? WHERE id = ? AND status = 'pending'")
+    .run(new Date().toISOString(), recipient.id);
+  if (claim.changes === 0) return;
+
+  const sendRes = await sendTemplateMessage({
+    toPhone: recipient.phone,
+    templateName: tpl.name,
+    language: tpl.language || 'en_US',
+    variableValues: vars,
+  });
+
+  const nowIso = new Date().toISOString();
+  // Record honest send status (no randomized mock delivery/read simulation)
+  const finalStatus = sendRes.ok ? 'sent' : 'failed';
+  const cost = sendRes.ok ? effectiveRate : 0;
+
+  db.prepare(
+    `UPDATE campaign_recipients
+     SET status = ?, meta_msg_id = ?, error_reason = ?, cost_inr = ?, updated_at = ?
+     WHERE id = ?`
+  ).run(finalStatus, sendRes.metaMsgId || '', sendRes.error || '', cost, nowIso, recipient.id);
+
+  // Upsert contact so thread appears in Inbox
+  db.prepare(
+    `INSERT INTO contacts (phone, name, tags, is_blocked, unread_count, created_at)
+     VALUES (?, ?, 'Customer', 0, 0, ?)
+     ON CONFLICT(phone) DO UPDATE SET
+       name = CASE WHEN name = '' AND excluded.name != '' THEN excluded.name ELSE name END`
+  ).run(recipient.phone, recipient.name || '', nowIso);
+
+  db.prepare(
+    `INSERT INTO messages (contact_phone, direction, body, category, cost_inr, meta_msg_id, status, error_reason, template_id, sender_type, created_at)
+     VALUES (?, 'outbound', ?, ?, ?, ?, ?, ?, ?, 'campaign', ?)`
+  ).run(
+    recipient.phone,
+    renderedBody,
+    tpl.category,
+    cost,
+    sendRes.metaMsgId || '',
+    finalStatus,
+    sendRes.error || '',
+    tpl.id,
+    nowIso
+  );
+
+  recomputeCampaignCounts(campaignId);
+
+  // Small pace delay so UI progress bar updates smoothly and Meta rate limits stay safe
+  await new Promise((resolve) => setTimeout(resolve, 120));
+}
+
 async function runCampaignWorker(campaignId: number): Promise<void> {
   if (activeCampaignWorkers.has(campaignId)) return;
   activeCampaignWorkers.add(campaignId);
@@ -201,13 +309,7 @@ async function runCampaignWorker(campaignId: number): Promise<void> {
     if (!campaign || campaign.status !== 'running') return;
 
     const tpl = db.prepare('SELECT * FROM templates WHERE id = ?').get(campaign.template_id) as
-      | {
-          id: number;
-          name: string;
-          meta_body: string;
-          language: string;
-          category: string;
-        }
+      | CampaignWorkerTemplate
       | undefined;
     if (!tpl) {
       db.prepare("UPDATE campaigns SET status = 'cancelled' WHERE id = ?").run(campaignId);
@@ -220,33 +322,14 @@ async function runCampaignWorker(campaignId: number): Promise<void> {
       const currentCamp = db.prepare('SELECT status FROM campaigns WHERE id = ?').get(campaignId) as
         | { status: string }
         | undefined;
-      if (!currentCamp || currentCamp.status !== 'running') {
-        break;
-      }
-
-      // Enforce daily budget on every outbound send (including resumed/retried campaigns)
-      const perMessageGuard = getDailyBudgetGuard(rate.effective_rate);
-      if (perMessageGuard.exceedsBudget && perMessageGuard.enforcement === 'block') {
-        db.prepare(
-          "UPDATE campaign_recipients SET status = 'failed', error_reason = ?, updated_at = ? WHERE campaign_id = ? AND status = 'pending'"
-        ).run('Daily budget cap reached.', new Date().toISOString(), campaignId);
-        db.prepare("UPDATE campaigns SET status = 'paused' WHERE id = ? AND status = 'running'").run(campaignId);
-        recomputeCampaignCounts(campaignId);
-        break;
-      }
+      if (!currentCamp || currentCamp.status !== 'running') break;
+      if (enforceCampaignBudget(campaignId, rate.effective_rate)) break;
 
       const recipient = db
         .prepare(
           "SELECT * FROM campaign_recipients WHERE campaign_id = ? AND status = 'pending' ORDER BY id ASC LIMIT 1"
         )
-        .get(campaignId) as
-        | {
-            id: number;
-            phone: string;
-            name: string;
-            variables_json: string;
-          }
-        | undefined;
+        .get(campaignId) as CampaignWorkerRecipient | undefined;
 
       if (!recipient) {
         db.prepare("UPDATE campaigns SET status = 'completed' WHERE id = ?").run(campaignId);
@@ -254,82 +337,7 @@ async function runCampaignWorker(campaignId: number): Promise<void> {
         break;
       }
 
-      let vars: string[] = [];
-      try {
-        vars = JSON.parse(recipient.variables_json || '[]');
-      } catch {
-        vars = [];
-      }
-
-      const renderedBody = renderTemplateWithValues(tpl.meta_body, vars);
-
-      // Re-check opt-out immediately before sending
-      const contactCheck = db
-        .prepare('SELECT is_blocked FROM contacts WHERE phone = ?')
-        .get(recipient.phone) as { is_blocked: number } | undefined;
-
-      if (contactCheck?.is_blocked === 1) {
-        db.prepare(
-          "UPDATE campaign_recipients SET status = 'failed', error_reason = 'Recipient opted out (STOP).', updated_at = ? WHERE id = ?"
-        ).run(new Date().toISOString(), recipient.id);
-        recomputeCampaignCounts(campaignId);
-        continue;
-      }
-
-      // Claim the recipient before calling Meta so a crash mid-send can be
-      // identified as "unknown" on restart instead of being sent twice.
-      const claim = db
-        .prepare("UPDATE campaign_recipients SET status = 'sending', updated_at = ? WHERE id = ? AND status = 'pending'")
-        .run(new Date().toISOString(), recipient.id);
-      if (claim.changes === 0) continue;
-
-      const sendRes = await sendTemplateMessage({
-        toPhone: recipient.phone,
-        templateName: tpl.name,
-        language: tpl.language || 'en_US',
-        variableValues: vars,
-      });
-
-      const nowIso = new Date().toISOString();
-
-      // Record honest send status (no randomized mock delivery/read simulation)
-      const finalStatus = sendRes.ok ? 'sent' : 'failed';
-
-      const cost = sendRes.ok ? rate.effective_rate : 0;
-
-      db.prepare(
-        `UPDATE campaign_recipients
-         SET status = ?, meta_msg_id = ?, error_reason = ?, cost_inr = ?, updated_at = ?
-         WHERE id = ?`
-      ).run(finalStatus, sendRes.metaMsgId || '', sendRes.error || '', cost, nowIso, recipient.id);
-
-      // Upsert contact so thread appears in Inbox
-      db.prepare(
-        `INSERT INTO contacts (phone, name, tags, is_blocked, unread_count, created_at)
-         VALUES (?, ?, 'Customer', 0, 0, ?)
-         ON CONFLICT(phone) DO UPDATE SET
-           name = CASE WHEN name = '' AND excluded.name != '' THEN excluded.name ELSE name END`
-      ).run(recipient.phone, recipient.name || '', nowIso);
-
-      db.prepare(
-        `INSERT INTO messages (contact_phone, direction, body, category, cost_inr, meta_msg_id, status, error_reason, template_id, sender_type, created_at)
-         VALUES (?, 'outbound', ?, ?, ?, ?, ?, ?, ?, 'campaign', ?)`
-      ).run(
-        recipient.phone,
-        renderedBody,
-        tpl.category,
-        cost,
-        sendRes.metaMsgId || '',
-        finalStatus,
-        sendRes.error || '',
-        tpl.id,
-        nowIso
-      );
-
-      recomputeCampaignCounts(campaignId);
-
-      // Small pace delay so UI progress bar updates smoothly and Meta rate limits stay safe
-      await new Promise((resolve) => setTimeout(resolve, 120));
+      await sendCampaignRecipient(campaignId, tpl, recipient, rate.effective_rate);
     }
   } finally {
     activeCampaignWorkers.delete(campaignId);
@@ -352,116 +360,132 @@ app.get('/webhook', (req, res) => {
   res.status(403).send('Verification token mismatch.');
 });
 
-app.post('/webhook', async (req, res) => {
+interface WebhookMessage {
+  id?: string;
+  from?: string;
+  type?: string;
+  text?: { body?: string };
+  button?: { text?: string };
+  interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
+}
+
+interface WebhookStatus {
+  id?: string;
+  status?: string;
+  errors?: Array<{ message?: string; title?: string }>;
+}
+
+interface WebhookChangeValue {
+  contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>;
+  messages?: WebhookMessage[];
+  statuses?: WebhookStatus[];
+}
+
+interface WebhookBody {
+  entry?: Array<{ changes?: Array<{ value?: WebhookChangeValue }> }>;
+}
+
+const WEBHOOK_STATUS_RANK: Record<string, number> = { failed: 1, sent: 2, delivered: 3, read: 4 };
+const PROCESSABLE_WEBHOOK_TYPES = new Set(['text', 'button', 'interactive']);
+
+function verifyWebhookSignature(req: express.Request, res: express.Response): boolean {
   // Verify Meta X-Hub-Signature-256 against the App Secret before acknowledging
   const appSecret = getSetting('meta_app_secret').trim() || String(process.env.META_APP_SECRET || '').trim();
   const signature = String(req.headers['x-hub-signature-256'] || '');
   const rawBody = (req as express.Request & { rawBody?: Buffer }).rawBody || Buffer.from('');
   if (!appSecret) {
     res.status(403).send('Webhook App Secret is not configured. Set it in Settings > Connection.');
-    return;
+    return false;
   }
   const expected = `sha256=${crypto.createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
   if (!signature || !safeCompareStrings(signature, expected)) {
     res.status(403).send('Invalid webhook signature.');
-    return;
+    return false;
   }
+  return true;
+}
+
+function extractWebhookMessageBody(msg: WebhookMessage): string {
+  if (!PROCESSABLE_WEBHOOK_TYPES.has(String(msg.type || ''))) return '';
+  return (
+    msg.text?.body ||
+    msg.button?.text ||
+    msg.interactive?.button_reply?.title ||
+    msg.interactive?.list_reply?.title ||
+    ''
+  );
+}
+
+async function handleWebhookMessages(value: WebhookChangeValue): Promise<void> {
+  const contactsMap = new Map<string, string>();
+  for (const c of value.contacts || []) {
+    if (c.wa_id) contactsMap.set(c.wa_id, c.profile?.name || '');
+  }
+  for (const msg of value.messages || []) {
+    const from = String(msg.from || '');
+    if (!from) continue;
+    // Reactions, system events, unsupported/control messages must not trigger auto-replies
+    const textBody = extractWebhookMessageBody(msg);
+    if (!textBody) continue;
+    await processIncomingMessage({
+      phone: from,
+      name: contactsMap.get(from) || '',
+      body: textBody,
+      metaMsgId: msg.id || '',
+    });
+  }
+}
+
+function handleWebhookStatusUpdate(st: WebhookStatus): void {
+  if (!st.id || !st.status) return;
+  const statusNorm = st.status.toLowerCase();
+  const errMsg = st.errors?.[0]?.title || st.errors?.[0]?.message || '';
+  // Never regress status (e.g. late "delivered" after "read")
+  const newRank = WEBHOOK_STATUS_RANK[statusNorm] ?? 0;
+
+  const msgRow = db
+    .prepare('SELECT id, status FROM messages WHERE meta_msg_id = ?')
+    .get(st.id) as { id: number; status: string } | undefined;
+  if (msgRow && newRank > (WEBHOOK_STATUS_RANK[String(msgRow.status || '').toLowerCase()] ?? 0)) {
+    db.prepare(
+      `UPDATE messages SET status = ?, error_reason = CASE WHEN ? != '' THEN ? ELSE error_reason END WHERE id = ?`
+    ).run(statusNorm, errMsg, errMsg, msgRow.id);
+  }
+
+  const affected = db
+    .prepare('SELECT id, campaign_id, status FROM campaign_recipients WHERE meta_msg_id = ?')
+    .all(st.id) as Array<{ id: number; campaign_id: number; status: string }>;
+  for (const row of affected) {
+    if (newRank > (WEBHOOK_STATUS_RANK[String(row.status || '').toLowerCase()] ?? 0)) {
+      db.prepare(
+        `UPDATE campaign_recipients SET status = ?, error_reason = CASE WHEN ? != '' THEN ? ELSE error_reason END, updated_at = ? WHERE id = ?`
+      ).run(statusNorm, errMsg, errMsg, new Date().toISOString(), row.id);
+    }
+    recomputeCampaignCounts(row.campaign_id);
+  }
+}
+
+async function processWebhookBody(body: WebhookBody): Promise<void> {
+  for (const entry of body?.entry || []) {
+    for (const change of entry?.changes || []) {
+      const value = change?.value;
+      if (!value) continue;
+      await handleWebhookMessages(value);
+      for (const st of value.statuses || []) {
+        handleWebhookStatusUpdate(st);
+      }
+    }
+  }
+}
+
+app.post('/webhook', async (req, res) => {
+  if (!verifyWebhookSignature(req, res)) return;
 
   // Acknowledge immediately per Meta Cloud API requirements
   res.status(200).send('EVENT_RECEIVED');
 
   try {
-    const body = req.body as {
-      entry?: Array<{
-        changes?: Array<{
-          value?: {
-            contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>;
-            messages?: Array<{
-              id?: string;
-              from?: string;
-              type?: string;
-              text?: { body?: string };
-              button?: { text?: string };
-              interactive?: { button_reply?: { title?: string }; list_reply?: { title?: string } };
-            }>;
-            statuses?: Array<{
-              id?: string;
-              status?: string;
-              errors?: Array<{ message?: string; title?: string }>;
-            }>;
-          };
-        }>;
-      }>;
-    };
-
-    for (const entry of body?.entry || []) {
-      for (const change of entry?.changes || []) {
-        const value = change?.value;
-        if (!value) continue;
-
-        // Incoming customer messages
-        const contactsMap = new Map<string, string>();
-        for (const c of value.contacts || []) {
-          if (c.wa_id) contactsMap.set(c.wa_id, c.profile?.name || '');
-        }
-
-        const processableTypes = new Set(['text', 'button', 'interactive']);
-        for (const msg of value.messages || []) {
-          const from = String(msg.from || '');
-          if (!from) continue;
-          // Reactions, system events, unsupported/control messages must not trigger auto-replies
-          if (!processableTypes.has(String(msg.type || ''))) continue;
-          const textBody =
-            msg.text?.body ||
-            msg.button?.text ||
-            msg.interactive?.button_reply?.title ||
-            msg.interactive?.list_reply?.title;
-
-          if (!textBody) continue;
-          await processIncomingMessage({
-            phone: from,
-            name: contactsMap.get(from) || '',
-            body: textBody,
-            metaMsgId: msg.id || '',
-          });
-        }
-
-        // Delivery & read status updates
-        for (const st of value.statuses || []) {
-          if (!st.id || !st.status) continue;
-          const statusNorm = st.status.toLowerCase();
-          const errMsg = st.errors?.[0]?.title || st.errors?.[0]?.message || '';
-
-          // Never regress status (e.g. late "delivered" after "read")
-          const statusRank: Record<string, number> = { failed: 1, sent: 2, delivered: 3, read: 4 };
-          const newRank = statusRank[statusNorm] ?? 0;
-
-          const msgRow = db
-            .prepare('SELECT id, status FROM messages WHERE meta_msg_id = ?')
-            .get(st.id) as { id: number; status: string } | undefined;
-          if (msgRow && newRank > (statusRank[String(msgRow.status || '').toLowerCase()] ?? 0)) {
-            db.prepare(
-              `UPDATE messages SET status = ?, error_reason = CASE WHEN ? != '' THEN ? ELSE error_reason END WHERE id = ?`
-            ).run(statusNorm, errMsg, errMsg, msgRow.id);
-          }
-
-          const affected = db
-            .prepare('SELECT id, campaign_id, status FROM campaign_recipients WHERE meta_msg_id = ?')
-            .all(st.id) as Array<{ id: number; campaign_id: number; status: string }>;
-
-          if (affected.length > 0) {
-            for (const row of affected) {
-              if (newRank > (statusRank[String(row.status || '').toLowerCase()] ?? 0)) {
-                db.prepare(
-                  `UPDATE campaign_recipients SET status = ?, error_reason = CASE WHEN ? != '' THEN ? ELSE error_reason END, updated_at = ? WHERE id = ?`
-                ).run(statusNorm, errMsg, errMsg, new Date().toISOString(), row.id);
-              }
-              recomputeCampaignCounts(row.campaign_id);
-            }
-          }
-        }
-      }
-    }
+    await processWebhookBody(req.body as WebhookBody);
   } catch (err) {
     console.error('Webhook processing error:', err instanceof Error ? err.message : err);
   }
@@ -1433,7 +1457,25 @@ app.post('/api/broadcast/parse-csv', (req, res) => {
 });
 
 // Pre-send safety & cost calculator (both CSV & Tag source)
-function prepareBroadcastRecipients(body: {
+interface BroadcastRecipient {
+  phone: string;
+  name: string;
+  variables: string[];
+}
+
+interface BroadcastPrepContext {
+  tplVars: TemplateVariableItem[];
+  blockedSet: Set<string>;
+  seen: Set<string>;
+  finalRecipients: BroadcastRecipient[];
+  invalidCount: number;
+  duplicateCount: number;
+  optOutSkipped: number;
+  missingValueCount: number;
+  missingValueReasons: string[];
+}
+
+type BroadcastBody = {
   templateId: number;
   source: 'csv' | 'tag';
   csvText?: string;
@@ -1442,7 +1484,110 @@ function prepareBroadcastRecipients(body: {
   variableColumnMap?: Record<string, string>;
   tag?: string;
   tagVariableMap?: Record<string, string>;
-}) {
+};
+
+function prepareCsvRecipients(body: BroadcastBody, ctx: BroadcastPrepContext): number {
+  const parsed = parseCsvText(body.csvText || '');
+  const phoneCol = body.phoneColumn || detectPhoneColumn(parsed.headers);
+  const nameCol = body.nameColumn || detectNameColumn(parsed.headers);
+  const colMap = body.variableColumnMap || {};
+
+  for (const row of parsed.rows) {
+    const cleaned = normalizeIndianPhone(row[phoneCol] || '');
+    if (!cleaned.valid) {
+      ctx.invalidCount++;
+      continue;
+    }
+    if (ctx.seen.has(cleaned.normalized)) {
+      ctx.duplicateCount++;
+      continue;
+    }
+    ctx.seen.add(cleaned.normalized);
+    if (ctx.blockedSet.has(cleaned.normalized)) {
+      ctx.optOutSkipped++;
+      continue;
+    }
+
+    const nameVal = nameCol ? (row[nameCol] || '').trim() : '';
+    const variables = ctx.tplVars.map((v) => {
+      const mappedHeader = colMap[v.label] || autoMapVariableColumn(v.label, parsed.headers);
+      const val = mappedHeader ? (row[mappedHeader] || '').trim() : '';
+      if (val) return val;
+      if (v.label.toLowerCase().includes('name') && nameVal) return nameVal;
+      return '';
+    });
+
+    const missingLabels = ctx.tplVars.filter((_v, idx) => !variables[idx]).map((v) => v.label);
+    if (missingLabels.length > 0) {
+      ctx.missingValueCount++;
+      ctx.missingValueReasons.push(`Row ${parsed.rows.length}: missing ${missingLabels.join(', ')}`);
+      continue;
+    }
+    ctx.finalRecipients.push({ phone: cleaned.normalized, name: nameVal, variables });
+  }
+  return parsed.rows.length;
+}
+
+function prepareTagRecipients(
+  body: BroadcastBody,
+  ctx: BroadcastPrepContext
+): number | { error: string } {
+  const tagFilter = (body.tag || 'ALL').trim();
+  const allContacts = db.prepare('SELECT phone, name, tags, is_blocked FROM contacts').all() as Array<{
+    phone: string;
+    name: string;
+    tags: string;
+    is_blocked: number;
+  }>;
+  const matching =
+    tagFilter === 'ALL'
+      ? allContacts
+      : allContacts.filter((c) =>
+          (c.tags || '')
+            .toLowerCase()
+            .split(',')
+            .map((t) => t.trim())
+            .includes(tagFilter.toLowerCase())
+        );
+
+  // Every variable must be explicitly mapped to the contact name or a fixed value
+  const tagMap = body.tagVariableMap || {};
+  const unmapped = ctx.tplVars.filter((v) => {
+    const value = String(tagMap[v.label] || '').trim();
+    return !value || (value !== 'contact_name' && !value.trim());
+  });
+  if (unmapped.length > 0) {
+    return {
+      error: `Map every template variable (${unmapped.map((v) => v.label).join(', ')}) to Contact name or a fixed value before sending.`,
+    };
+  }
+
+  for (const c of matching) {
+    if (ctx.seen.has(c.phone)) {
+      ctx.duplicateCount++;
+      continue;
+    }
+    ctx.seen.add(c.phone);
+    if (c.is_blocked === 1) {
+      ctx.optOutSkipped++;
+      continue;
+    }
+    const variables = ctx.tplVars.map((v) => {
+      const mapped = String(tagMap[v.label] || '').trim();
+      return mapped === 'contact_name' ? (c.name || '').trim() : mapped;
+    });
+    const missingLabels = ctx.tplVars.filter((_v, idx) => !variables[idx]).map((v) => v.label);
+    if (missingLabels.length > 0) {
+      ctx.missingValueCount++;
+      ctx.missingValueReasons.push(`Contact without name: missing ${missingLabels.join(', ')}`);
+      continue;
+    }
+    ctx.finalRecipients.push({ phone: c.phone, name: c.name || '', variables });
+  }
+  return matching.length;
+}
+
+function prepareBroadcastRecipients(body: BroadcastBody) {
   const tpl = db.prepare('SELECT * FROM templates WHERE id = ?').get(Number(body.templateId)) as
     | {
         id: number;
@@ -1463,136 +1608,44 @@ function prepareBroadcastRecipients(body: {
     tplVars = [];
   }
 
-  const blockedSet = new Set(
-    (db.prepare('SELECT phone FROM contacts WHERE is_blocked = 1').all() as Array<{ phone: string }>).map(
-      (r) => r.phone
-    )
-  );
+  const ctx: BroadcastPrepContext = {
+    tplVars,
+    blockedSet: new Set(
+      (db.prepare('SELECT phone FROM contacts WHERE is_blocked = 1').all() as Array<{ phone: string }>).map(
+        (r) => r.phone
+      )
+    ),
+    seen: new Set<string>(),
+    finalRecipients: [],
+    invalidCount: 0,
+    duplicateCount: 0,
+    optOutSkipped: 0,
+    missingValueCount: 0,
+    missingValueReasons: [],
+  };
 
-  let totalUploaded = 0;
-  let invalidCount = 0;
-  let duplicateCount = 0;
-  let optOutSkipped = 0;
-  let missingValueCount = 0;
-  const missingValueReasons: string[] = [];
-  const seen = new Set<string>();
-  const finalRecipients: Array<{ phone: string; name: string; variables: string[] }> = [];
-
-  if (body.source === 'csv') {
-    const parsed = parseCsvText(body.csvText || '');
-    const phoneCol = body.phoneColumn || detectPhoneColumn(parsed.headers);
-    const nameCol = body.nameColumn || detectNameColumn(parsed.headers);
-    const colMap = body.variableColumnMap || {};
-    totalUploaded = parsed.rows.length;
-
-    for (const row of parsed.rows) {
-      const cleaned = normalizeIndianPhone(row[phoneCol] || '');
-      if (!cleaned.valid) {
-        invalidCount++;
-        continue;
-      }
-      if (seen.has(cleaned.normalized)) {
-        duplicateCount++;
-        continue;
-      }
-      seen.add(cleaned.normalized);
-      if (blockedSet.has(cleaned.normalized)) {
-        optOutSkipped++;
-        continue;
-      }
-
-      const nameVal = nameCol ? (row[nameCol] || '').trim() : '';
-      const variables = tplVars.map((v) => {
-        const mappedHeader = colMap[v.label] || autoMapVariableColumn(v.label, parsed.headers);
-        const val = mappedHeader ? (row[mappedHeader] || '').trim() : '';
-        if (val) return val;
-        if (v.label.toLowerCase().includes('name') && nameVal) return nameVal;
-        return '';
-      });
-
-      const missingLabels = tplVars.filter((_v, idx) => !variables[idx]).map((v) => v.label);
-      if (missingLabels.length > 0) {
-        missingValueCount++;
-        missingValueReasons.push(`Row ${totalUploaded}: missing ${missingLabels.join(', ')}`);
-        continue;
-      }
-
-      finalRecipients.push({ phone: cleaned.normalized, name: nameVal, variables });
-    }
-  } else {
-    const tagFilter = (body.tag || 'ALL').trim();
-    const allContacts = db.prepare('SELECT phone, name, tags, is_blocked FROM contacts').all() as Array<{
-      phone: string;
-      name: string;
-      tags: string;
-      is_blocked: number;
-    }>;
-
-    const matching =
-      tagFilter === 'ALL'
-        ? allContacts
-        : allContacts.filter((c) =>
-            (c.tags || '')
-              .toLowerCase()
-              .split(',')
-              .map((t) => t.trim())
-              .includes(tagFilter.toLowerCase())
-          );
-
-    // Every variable must be explicitly mapped to the contact name or a fixed value
-    const tagMap = body.tagVariableMap || {};
-    const unmapped = tplVars.filter((v) => {
-      const value = String(tagMap[v.label] || '').trim();
-      return !value || (value !== 'contact_name' && !value.trim());
-    });
-    if (unmapped.length > 0) {
-      return {
-        error: `Map every template variable (${unmapped.map((v) => v.label).join(', ')}) to Contact name or a fixed value before sending.`,
-      };
-    }
-
-    totalUploaded = matching.length;
-    for (const c of matching) {
-      if (seen.has(c.phone)) {
-        duplicateCount++;
-        continue;
-      }
-      seen.add(c.phone);
-      if (c.is_blocked === 1) {
-        optOutSkipped++;
-        continue;
-      }
-      const variables = tplVars.map((v) => {
-        const mapped = String(tagMap[v.label] || '').trim();
-        return mapped === 'contact_name' ? (c.name || '').trim() : mapped;
-      });
-      const missingLabels = tplVars.filter((_v, idx) => !variables[idx]).map((v) => v.label);
-      if (missingLabels.length > 0) {
-        missingValueCount++;
-        missingValueReasons.push(`Contact without name: missing ${missingLabels.join(', ')}`);
-        continue;
-      }
-      finalRecipients.push({ phone: c.phone, name: c.name || '', variables });
-    }
-  }
+  const result =
+    body.source === 'csv' ? prepareCsvRecipients(body, ctx) : prepareTagRecipients(body, ctx);
+  if (typeof result !== 'number') return result;
+  const totalUploaded = result;
 
   const rate = getRateForCategory(tpl.category);
-  const estTotalInr = Math.round(finalRecipients.length * rate.effective_rate * 10000) / 10000;
+  const estTotalInr = Math.round(ctx.finalRecipients.length * rate.effective_rate * 10000) / 10000;
   const budgetGuard = getDailyBudgetGuard(estTotalInr);
 
   return {
     template: tpl,
     rate,
     totalUploaded,
-    invalidCount,
-    duplicateCount,
-    optOutSkipped,
-    missingValueCount,
-    missingValueReasons,
-    finalCount: finalRecipients.length,
+    invalidCount: ctx.invalidCount,
+    duplicateCount: ctx.duplicateCount,
+    optOutSkipped: ctx.optOutSkipped,
+    missingValueCount: ctx.missingValueCount,
+    missingValueReasons: ctx.missingValueReasons,
+    finalCount: ctx.finalRecipients.length,
     estTotalInr,
     budgetGuard,
-    finalRecipients,
+    finalRecipients: ctx.finalRecipients,
   };
 }
 

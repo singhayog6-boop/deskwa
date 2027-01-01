@@ -44,10 +44,105 @@ function isWithinBusinessHours(): boolean {
   return currentMins >= startMins && currentMins <= endMins;
 }
 
+interface AiReplyResult {
+  ok: boolean;
+  reply?: string;
+  error?: string;
+  provider: string;
+}
+
+interface AiProviderRequest {
+  customerMessage: string;
+  model: string;
+  userKey: string;
+  systemPrompt: string;
+}
+
+async function callGemini(req: AiProviderRequest): Promise<AiReplyResult> {
+  const apiKey = req.userKey || process.env.GEMINI_API_KEY || '';
+  if (!apiKey) {
+    return {
+      ok: false,
+      provider: 'gemini',
+      error: 'No Gemini API key is configured. Add your key in Automation > AI Assistant.',
+    };
+  }
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(req.model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: req.systemPrompt }] },
+        contents: [{ role: 'user', parts: [{ text: req.customerMessage }] }],
+        generationConfig: { maxOutputTokens: 220, temperature: 0.4 },
+      }),
+      signal: AbortSignal.timeout(15000),
+    }
+  );
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = (data as { error?: { message?: string } })?.error?.message || 'Gemini could not generate a reply. Check your API key.';
+    return { ok: false, provider: 'gemini', error: msg };
+  }
+  const parts = (data as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> })?.candidates?.[0]?.content?.parts || [];
+  const text = parts.map((p) => p.text || '').join('').trim();
+  if (!text) {
+    return { ok: false, provider: 'gemini', error: 'Gemini returned an empty reply.' };
+  }
+  return { ok: true, reply: text, provider: 'gemini' };
+}
+
+async function callOpenAiCompatible(
+  provider: 'groq' | 'openrouter',
+  req: AiProviderRequest
+): Promise<AiReplyResult> {
+  if (!req.userKey) {
+    return {
+      ok: false,
+      provider,
+      error: `Enter your ${provider === 'groq' ? 'Groq' : 'OpenRouter'} API key in Automation > AI Assistant first.`,
+    };
+  }
+  const url =
+    provider === 'groq'
+      ? 'https://api.groq.com/openai/v1/chat/completions'
+      : 'https://openrouter.ai/api/v1/chat/completions';
+  const capitalized = provider === 'groq' ? 'Groq' : 'OpenRouter';
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${req.userKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: req.model,
+      messages: [
+        { role: 'system', content: req.systemPrompt },
+        { role: 'user', content: req.customerMessage },
+      ],
+      max_tokens: 220,
+    }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return {
+      ok: false,
+      provider,
+      error:
+        (data as { error?: { message?: string } }).error?.message ||
+        `${capitalized} could not generate a reply. Check your API key.`,
+    };
+  }
+  const reply = (data as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]
+    ?.message?.content?.trim();
+  return reply
+    ? { ok: true, reply, provider }
+    : { ok: false, provider, error: `${capitalized} returned an empty reply.` };
+}
+
 export async function generateAiReply(
   customerMessage: string,
   options?: { overrideProvider?: string; overrideKey?: string; overridePrompt?: string; overrideModel?: string }
-): Promise<{ ok: boolean; reply?: string; error?: string; provider: string }> {
+): Promise<AiReplyResult> {
   const provider = (options?.overrideProvider || getSetting('ai_provider') || 'gemini').toLowerCase();
   const model = String(options?.overrideModel || getSetting('ai_model') || getDefaultAiModel(provider)).trim();
   const savedKey = getSetting('ai_api_key').trim();
@@ -57,124 +152,12 @@ export async function generateAiReply(
     getSetting('ai_system_prompt') ||
     'You are a polite WhatsApp business assistant. Keep answers clear and concise.';
 
+  const req: AiProviderRequest = { customerMessage, model, userKey, systemPrompt };
   try {
-    if (provider === 'gemini') {
-      const apiKey = userKey || process.env.GEMINI_API_KEY || '';
-      if (!apiKey) {
-        return {
-          ok: false,
-          provider: 'gemini',
-          error: 'No Gemini API key is configured. Add your key in Automation > AI Assistant.',
-        };
-      }
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: customerMessage }] }],
-            generationConfig: { maxOutputTokens: 220, temperature: 0.4 },
-          }),
-          signal: AbortSignal.timeout(15000),
-        }
-      );
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        const msg = (data as { error?: { message?: string } })?.error?.message || 'Gemini could not generate a reply. Check your API key.';
-        return { ok: false, provider: 'gemini', error: msg };
-      }
-      const parts = (data as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> })?.candidates?.[0]?.content?.parts || [];
-      const text = parts.map((p) => p.text || '').join('').trim();
-      if (!text) {
-        return { ok: false, provider: 'gemini', error: 'Gemini returned an empty reply.' };
-      }
-      return { ok: true, reply: text, provider: 'gemini' };
+    if (provider === 'gemini') return await callGemini(req);
+    if (provider === 'groq' || provider === 'openrouter') {
+      return await callOpenAiCompatible(provider, req);
     }
-
-    if (provider === 'groq') {
-      if (!userKey) {
-        return {
-          ok: false,
-          provider: 'groq',
-          error: 'Enter your Groq API key in Automation > AI Assistant first.',
-        };
-      }
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${userKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: customerMessage },
-          ],
-          max_tokens: 220,
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        return {
-          ok: false,
-          provider: 'groq',
-          error:
-            (data as { error?: { message?: string } }).error?.message ||
-            'Groq could not generate a reply. Check your API key.',
-        };
-      }
-      const reply = (data as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]
-        ?.message?.content?.trim();
-      return reply
-        ? { ok: true, reply, provider: 'groq' }
-        : { ok: false, provider: 'groq', error: 'Groq returned an empty reply.' };
-    }
-
-    if (provider === 'openrouter') {
-      if (!userKey) {
-        return {
-          ok: false,
-          provider: 'openrouter',
-          error: 'Enter your OpenRouter API key in Automation > AI Assistant first.',
-        };
-      }
-      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${userKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: 'system', content: systemPrompt },
-            { role: 'user', content: customerMessage },
-          ],
-          max_tokens: 220,
-        }),
-        signal: AbortSignal.timeout(15000),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        return {
-          ok: false,
-          provider: 'openrouter',
-          error:
-            (data as { error?: { message?: string } }).error?.message ||
-            'OpenRouter could not generate a reply. Check your API key.',
-        };
-      }
-      const reply = (data as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]
-        ?.message?.content?.trim();
-      return reply
-        ? { ok: true, reply, provider: 'openrouter' }
-        : { ok: false, provider: 'openrouter', error: 'OpenRouter returned an empty reply.' };
-    }
-
     return { ok: false, provider, error: 'Unsupported AI provider selected.' };
   } catch (err) {
     const detail = err instanceof Error ? err.message : String(err || '');
@@ -188,12 +171,92 @@ export async function generateAiReply(
   }
 }
 
-export async function processIncomingMessage(params: {
+interface IncomingMessageParams {
   phone: string;
   name?: string;
   body: string;
   metaMsgId?: string;
-}): Promise<{
+}
+
+interface ContactAutoReplyState {
+  id: number;
+  name: string;
+  is_blocked: number;
+  ai_paused_until: string | null;
+}
+
+function upsertInboundContact(params: IncomingMessageParams, nowIso: string): ContactAutoReplyState | undefined {
+  const existing = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(params.phone) as
+    | ContactAutoReplyState
+    | undefined;
+  if (!existing) {
+    db.prepare(
+      `INSERT INTO contacts (phone, name, tags, is_blocked, unread_count, last_customer_msg_at, created_at)
+       VALUES (?, ?, 'New Lead', 0, 1, ?, ?)`
+    ).run(params.phone, params.name || '', nowIso, nowIso);
+  } else {
+    db.prepare(
+      `UPDATE contacts
+       SET last_customer_msg_at = ?,
+           unread_count = unread_count + 1,
+           name = CASE WHEN name = '' AND ? != '' THEN ? ELSE name END
+       WHERE phone = ?`
+    ).run(nowIso, params.name || '', params.name || '', params.phone);
+  }
+  return existing;
+}
+
+function recordAutoReplyMessage(
+  params: IncomingMessageParams,
+  text: string,
+  sent: { ok: boolean; metaMsgId: string; error?: string },
+  senderType: string,
+  costInr: number
+): void {
+  const msgId =
+    sent.metaMsgId ||
+    (params.metaMsgId
+      ? `wamid.autoreply_${params.metaMsgId}`
+      : `autoreply_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`);
+  db.prepare(
+    `INSERT OR IGNORE INTO messages (contact_phone, direction, body, category, cost_inr, meta_msg_id, status, error_reason, sender_type, created_at)
+     VALUES (?, 'outbound', ?, 'service', ?, ?, ?, ?, ?, ?)`
+  ).run(
+    params.phone,
+    text,
+    sent.ok ? costInr : 0,
+    msgId,
+    sent.ok ? 'sent' : 'failed',
+    sent.error || '',
+    senderType,
+    new Date().toISOString()
+  );
+}
+
+function findMatchingKeywordRule(bodyLower: string): { reply_text: string } | undefined {
+  const rules = db
+    .prepare('SELECT * FROM auto_rules WHERE is_active = 1 ORDER BY id ASC')
+    .all() as Array<{ id: number; keyword: string; match_type: string; reply_text: string }>;
+  for (const rule of rules) {
+    const kw = rule.keyword.trim().toLowerCase();
+    if (!kw) continue;
+    if (rule.match_type === 'equals' ? bodyLower === kw : bodyLower.includes(kw)) {
+      return rule;
+    }
+  }
+  return undefined;
+}
+
+function shouldRunAiAutoReply(contact?: { ai_paused_until: string | null }): boolean {
+  if (getSetting('ai_enabled') !== '1') return false;
+  if (contact?.ai_paused_until) {
+    const pausedUntil = new Date(contact.ai_paused_until).getTime();
+    if (pausedUntil > Date.now()) return false;
+  }
+  return isWithinBusinessHours();
+}
+
+export async function processIncomingMessage(params: IncomingMessageParams): Promise<{
   savedMessageId: number;
   triggeredAction: 'none' | 'opt_out' | 'opt_in' | 'keyword_rule' | 'ai_reply';
   autoReplyText?: string;
@@ -213,24 +276,7 @@ export async function processIncomingMessage(params: {
   }
 
   // Upsert contact & open 24-hour customer service window
-  const existing = db.prepare('SELECT * FROM contacts WHERE phone = ?').get(params.phone) as
-    | { id: number; name: string; is_blocked: number; ai_paused_until: string | null }
-    | undefined;
-
-  if (!existing) {
-    db.prepare(
-      `INSERT INTO contacts (phone, name, tags, is_blocked, unread_count, last_customer_msg_at, created_at)
-       VALUES (?, ?, 'New Lead', 0, 1, ?, ?)`
-    ).run(params.phone, params.name || '', nowIso, nowIso);
-  } else {
-    db.prepare(
-      `UPDATE contacts
-       SET last_customer_msg_at = ?,
-           unread_count = unread_count + 1,
-           name = CASE WHEN name = '' AND ? != '' THEN ? ELSE name END
-       WHERE phone = ?`
-    ).run(nowIso, params.name || '', params.name || '', params.phone);
-  }
+  const existing = upsertInboundContact(params, nowIso);
 
   // Record incoming message (ignore duplicates by meta_msg_id)
   const ins = db
@@ -244,32 +290,7 @@ export async function processIncomingMessage(params: {
     return { savedMessageId: 0, triggeredAction: 'none' };
   }
   const savedMessageId = Number(ins.lastInsertRowid);
-
-  const recordAutoReply = (
-    text: string,
-    sent: { ok: boolean; metaMsgId: string; error?: string },
-    senderType: string,
-    costInr: number
-  ): void => {
-    const msgId =
-      sent.metaMsgId ||
-      (params.metaMsgId
-        ? `wamid.autoreply_${params.metaMsgId}`
-        : `autoreply_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`);
-    db.prepare(
-      `INSERT OR IGNORE INTO messages (contact_phone, direction, body, category, cost_inr, meta_msg_id, status, error_reason, sender_type, created_at)
-       VALUES (?, 'outbound', ?, 'service', ?, ?, ?, ?, ?, ?)`
-    ).run(
-      params.phone,
-      text,
-      sent.ok ? costInr : 0,
-      msgId,
-      sent.ok ? 'sent' : 'failed',
-      sent.error || '',
-      senderType,
-      new Date().toISOString()
-    );
-  };
+  const serviceCost = calculateOutboundMessageCost('service').costInr;
 
   // 1. Check STOP / UNSUBSCRIBE opt-out
   if (OPT_OUT_WORDS.has(bodyLower)) {
@@ -277,9 +298,8 @@ export async function processIncomingMessage(params: {
     const confirmText =
       getSetting('opt_out_reply') ||
       'You have been unsubscribed from future promotional updates. Reply START anytime to re-subscribe.';
-
     const sent = await sendTextMessage(params.phone, confirmText);
-    recordAutoReply(confirmText, sent, 'system', calculateOutboundMessageCost('service').costInr);
+    recordAutoReplyMessage(params, confirmText, sent, 'system', serviceCost);
     return { savedMessageId, triggeredAction: 'opt_out', autoReplyText: confirmText };
   }
 
@@ -288,7 +308,7 @@ export async function processIncomingMessage(params: {
     db.prepare('UPDATE contacts SET is_blocked = 0 WHERE phone = ?').run(params.phone);
     const welcomeBack = 'Welcome back! You have been re-subscribed to updates from us.';
     const sent = await sendTextMessage(params.phone, welcomeBack);
-    recordAutoReply(welcomeBack, sent, 'system', calculateOutboundMessageCost('service').costInr);
+    recordAutoReplyMessage(params, welcomeBack, sent, 'system', serviceCost);
     return { savedMessageId, triggeredAction: 'opt_in', autoReplyText: welcomeBack };
   }
 
@@ -301,36 +321,15 @@ export async function processIncomingMessage(params: {
   }
 
   // 3. Check keyword auto-reply rules
-  const rules = db
-    .prepare('SELECT * FROM auto_rules WHERE is_active = 1 ORDER BY id ASC')
-    .all() as Array<{ id: number; keyword: string; match_type: string; reply_text: string }>;
-
-  for (const rule of rules) {
-    const kw = rule.keyword.trim().toLowerCase();
-    if (!kw) continue;
-    const matched =
-      rule.match_type === 'equals' ? bodyLower === kw : bodyLower.includes(kw);
-    if (matched) {
-      const sent = await sendTextMessage(params.phone, rule.reply_text);
-      recordAutoReply(rule.reply_text, sent, 'rule', calculateOutboundMessageCost('service').costInr);
-      return { savedMessageId, triggeredAction: 'keyword_rule', autoReplyText: rule.reply_text };
-    }
+  const rule = findMatchingKeywordRule(bodyLower);
+  if (rule) {
+    const sent = await sendTextMessage(params.phone, rule.reply_text);
+    recordAutoReplyMessage(params, rule.reply_text, sent, 'rule', serviceCost);
+    return { savedMessageId, triggeredAction: 'keyword_rule', autoReplyText: rule.reply_text };
   }
 
   // 4. Optional AI assistant (check enabled, human handoff 2h pause, business hours)
-  const aiEnabled = getSetting('ai_enabled') === '1';
-  if (!aiEnabled) {
-    return { savedMessageId, triggeredAction: 'none' };
-  }
-
-  if (refreshedContact?.ai_paused_until) {
-    const pausedUntil = new Date(refreshedContact.ai_paused_until).getTime();
-    if (pausedUntil > Date.now()) {
-      return { savedMessageId, triggeredAction: 'none' };
-    }
-  }
-
-  if (!isWithinBusinessHours()) {
+  if (!shouldRunAiAutoReply(refreshedContact)) {
     return { savedMessageId, triggeredAction: 'none' };
   }
 
@@ -345,7 +344,7 @@ export async function processIncomingMessage(params: {
     if (!sent.ok) {
       console.error(`[AI auto-reply] provider=${aiResult.provider} send failed: ${sent.error || 'unknown error'}`);
     }
-    recordAutoReply(aiResult.reply, sent, 'ai', calculateOutboundMessageCost('service').costInr);
+    recordAutoReplyMessage(params, aiResult.reply, sent, 'ai', serviceCost);
     return { savedMessageId, triggeredAction: 'ai_reply', autoReplyText: aiResult.reply };
   }
 

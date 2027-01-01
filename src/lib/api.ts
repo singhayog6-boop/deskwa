@@ -8,6 +8,24 @@ export class ApiError extends Error {
   }
 }
 
+function parseResponseData(res: Response): Promise<unknown> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) return Promise.resolve(null);
+  return res.json().catch(() => ({}));
+}
+
+function throwApiError(res: Response, data: unknown): never {
+  const isObject = data !== null && typeof data === 'object';
+  const errMsg =
+    (isObject && 'error' in data && String((data as { error: unknown }).error)) ||
+    'Something went wrong. Please try again.';
+  const code = isObject && 'code' in data ? String((data as { code: unknown }).code) : undefined;
+  if (res.status === 401 && code === 'PIN_REQUIRED') {
+    window.dispatchEvent(new CustomEvent('deskwa:pin-required'));
+  }
+  throw new ApiError(errMsg, res.status, code);
+}
+
 export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
@@ -24,24 +42,7 @@ export async function apiFetch<T = unknown>(
     throw new ApiError('Could not reach the server. Please check your connection and try again.', 0);
   }
 
-  const contentType = res.headers.get('content-type') || '';
-  const data = contentType.includes('application/json')
-    ? await res.json().catch(() => ({}))
-    : null;
-
-  if (!res.ok) {
-    const errMsg =
-      (data && typeof data === 'object' && 'error' in data && String((data as { error: unknown }).error)) ||
-      'Something went wrong. Please try again.';
-    const code =
-      data && typeof data === 'object' && 'code' in data
-        ? String((data as { code: unknown }).code)
-        : undefined;
-    if (res.status === 401 && code === 'PIN_REQUIRED') {
-      window.dispatchEvent(new CustomEvent('deskwa:pin-required'));
-    }
-    throw new ApiError(errMsg, res.status, code);
-  }
-
+  const data = await parseResponseData(res);
+  if (!res.ok) throwApiError(res, data);
   return (data ?? {}) as T;
 }

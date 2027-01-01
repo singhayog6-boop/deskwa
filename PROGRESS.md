@@ -108,3 +108,11 @@
   - Verified locally: `npm ci --ignore-scripts` + `better-sqlite3` loads, `npm run test:e2e` 26 PASS / 2 skipped.
   - Hardened `openTab` in all 4 e2e specs against mobile shell bootstrap visibility race.
   - Pushed to PUBLIC repo `singhayog6-boop/deskwa` (no force-push); CI run verified on Node 22/24 × Ubuntu/Windows.
+- Prompt 11 (scanner report `run_fa28ff81f3f5` fixes):
+  - Fixed High #2: decomposed `/webhook` handler into `verifyWebhookSignature`, `extractWebhookMessageBody`, `handleWebhookMessages`, `handleWebhookStatusUpdate`, `processWebhookBody`; added `tests/refactor.test.mjs` covering HMAC, reaction filtering, status monotonicity.
+  - Fixed Medium #3 (#runCampaignWorker), #8 (#prepareBroadcastRecipients), #9 (#generateAiReply), #10 (#processIncomingMessage), #11 (#translateMetaError), #12 (#testMetaConnection), #13 (#parseCsvText), #19 (#apiFetch) via small behavior-preserving helper extractions.
+  - Fixed Medium #20–#25: replaced 6 empty catch blocks with structured `console.warn` logging, preserving existing retry/UI behavior.
+  - Fixed Low #38: `.env.example` now documents `GEMINI_API_KEY=` placeholder.
+  - Confirmed false positives: #1 (SQL `dateFilter` is a hardcoded boolean literal; values bound), #33–#37 (no real duplicated logic in current HEAD).
+  - Not done: #4–#7, #14–#18 (complexity-only refactors of large route/UI handlers; stale line refs; deferred under small-changes rule), #26–#32 (module splitting, Low).
+  - Verification: `npm run lint` PASS, `npm run build` PASS, `npm test` 45/45 PASS, `npm run test:e2e` 26 PASS / 2 skipped.

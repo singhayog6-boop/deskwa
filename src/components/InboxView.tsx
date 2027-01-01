@@ -114,8 +114,9 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
         selectedPhoneRef.current = res.contacts[0].phone;
         setSelectedPhone(res.contacts[0].phone);
       }
-    } catch {
-      // Quiet retry on poll
+    } catch (err) {
+      // Quiet retry on poll; log for diagnostics
+      console.warn('[DeskWA] Inbox contacts poll failed:', err);
     } finally {
       if (!quiet || !contactsLoadedRef.current) {
         setLoadingContacts(false);
@@ -161,8 +162,9 @@ export function InboxView({ currencySymbol, notify, onUnreadChange }: InboxViewP
         ]);
         setQuickReplies(qrRes.quickReplies || []);
         setApprovedTemplates((tplRes.templates || []).filter((t) => t.status === 'APPROVED'));
-      } catch {
-        // Ignore helper load failure
+      } catch (err) {
+        // Ignore helper load failure; log for diagnostics
+        console.warn('[DeskWA] Could not load quick replies or templates:', err);
       }
     }
     void loadHelpers();

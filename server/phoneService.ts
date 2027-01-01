@@ -58,9 +58,15 @@ export interface ParsedCsvTable {
   rows: Record<string, string>[];
 }
 
-// RFC-4180 aware CSV parser with zero external dependency issues
-export function parseCsvText(csvText: string): ParsedCsvTable {
-  const text = String(csvText || '').replace(/^\uFEFF/, '');
+function pushCsvRow(records: string[][], row: string[], currentField: string): void {
+  row.push(currentField.trim());
+  if (row.some((c) => c.length > 0)) {
+    records.push(row);
+  }
+}
+
+// RFC-4180 aware tokenizer with zero external dependency issues
+function tokenizeCsvRecords(text: string): string[][] {
   const records: string[][] = [];
   let currentRow: string[] = [];
   let currentField = '';
@@ -79,45 +85,40 @@ export function parseCsvText(csvText: string): ParsedCsvTable {
       } else {
         currentField += ch;
       }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      currentRow.push(currentField.trim());
+      currentField = '';
+    } else if (ch === '\r' && next === '\n') {
+      pushCsvRow(records, currentRow, currentField);
+      currentRow = [];
+      currentField = '';
+      i++;
+    } else if (ch === '\n' || ch === '\r') {
+      pushCsvRow(records, currentRow, currentField);
+      currentRow = [];
+      currentField = '';
     } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ',') {
-        currentRow.push(currentField.trim());
-        currentField = '';
-      } else if (ch === '\r' && next === '\n') {
-        currentRow.push(currentField.trim());
-        if (currentRow.some((c) => c.length > 0)) {
-          records.push(currentRow);
-        }
-        currentRow = [];
-        currentField = '';
-        i++;
-      } else if (ch === '\n' || ch === '\r') {
-        currentRow.push(currentField.trim());
-        if (currentRow.some((c) => c.length > 0)) {
-          records.push(currentRow);
-        }
-        currentRow = [];
-        currentField = '';
-      } else {
-        currentField += ch;
-      }
+      currentField += ch;
     }
   }
 
-  currentRow.push(currentField.trim());
-  if (currentRow.some((c) => c.length > 0)) {
-    records.push(currentRow);
-  }
+  pushCsvRow(records, currentRow, currentField);
+  return records;
+}
 
+export function parseCsvText(csvText: string): ParsedCsvTable {
+  const records = tokenizeCsvRecords(String(csvText || '').replace(/^\uFEFF/, ''));
   if (records.length === 0) {
     return { headers: [], rows: [] };
   }
 
   const headers = records[0].map((h, idx) => h || `column_${idx + 1}`);
   const rows: Record<string, string>[] = [];
-
   for (let r = 1; r < records.length; r++) {
     const rowObj: Record<string, string> = {};
     let hasValue = false;
@@ -126,11 +127,8 @@ export function parseCsvText(csvText: string): ParsedCsvTable {
       rowObj[headers[c]] = value;
       if (value.trim()) hasValue = true;
     }
-    if (hasValue) {
-      rows.push(rowObj);
-    }
+    if (hasValue) rows.push(rowObj);
   }
-
   return { headers, rows };
 }
 

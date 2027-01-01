@@ -148,8 +148,9 @@ export function SettingsView({
   async function handleLockNow() {
     try {
       await apiFetch('/api/auth/lock', { method: 'POST' });
-    } catch {
+    } catch (err) {
       // Server lock still applies even if the request fails
+      console.warn('[DeskWA] Lock request failed; server lock still applies:', err);
     }
     notify('Dashboard locked.', 'info');
     await onAuthChange();

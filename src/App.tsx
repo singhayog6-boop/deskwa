@@ -111,8 +111,9 @@ export default function App() {
   async function handleQuickLock() {
     try {
       await apiFetch('/api/auth/lock', { method: 'POST' });
-    } catch {
+    } catch (err) {
       // Clear local memory token regardless
+      console.warn('[DeskWA] Lock request failed; continuing with local lock:', err);
     }
     await loadBootstrap();
     notify('Dashboard locked.', 'info');

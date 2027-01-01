@@ -83,8 +83,9 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
       }
       setTagOptions(Object.keys(contactRes.tagCounts || {}).sort());
       setCampaigns(campRes.campaigns || []);
-    } catch {
-      // Quiet retry
+    } catch (err) {
+      // Quiet retry on poll; log for diagnostics
+      console.warn('[DeskWA] Could not load broadcast data:', err);
     }
   }, [selectedTemplateId]);
 
@@ -101,8 +102,9 @@ export function BroadcastView({ currencySymbol, notify, onRefreshBootstrap }: Br
         const res = await apiFetch<{ campaigns: CampaignRow[] }>('/api/campaigns');
         setCampaigns(res.campaigns || []);
         onRefreshBootstrap();
-      } catch {
-        // Ignore transient poll error
+      } catch (err) {
+        // Ignore transient poll error; log for diagnostics
+        console.warn('[DeskWA] Campaign poll failed:', err);
       }
     }, 1500);
     return () => clearInterval(timer);

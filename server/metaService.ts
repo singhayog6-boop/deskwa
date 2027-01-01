@@ -17,52 +17,46 @@ export function hasMetaCredentials(): boolean {
   return Boolean(getSetting('meta_phone_number_id') && getSetting('meta_access_token'));
 }
 
-export function translateMetaError(errPayload: unknown, fallback = 'Meta could not complete this request.'): string {
+const DEFAULT_META_ERROR_FALLBACK = 'Meta could not complete this request.';
+
+// Keyed by error code or "code:error_subcode" (subcode-specific entries take precedence)
+const META_ERROR_MESSAGES: Record<string, string> = {
+  '190': 'Your Access Token has expired or is invalid. Generate a new permanent token in Meta Business Settings and paste it in Connection settings.',
+  '100:33': 'Your Phone Number ID or WABA ID was not found. Double-check both numbers in your Meta WhatsApp Developer Console.',
+  '100': 'Meta rejected one of the fields sent. Please verify your Phone Number ID, WABA ID, and message text.',
+  '131047': 'The 24-hour customer service window has expired. Please send an Approved Template to restart this conversation.',
+  '131026': 'This phone number could not receive the message (not registered on WhatsApp or temporarily unavailable).',
+  '131051': 'Unsupported message type for this recipient.',
+  '132000': 'The template or its sample values do not match what Meta approved. Click Sync Status in Templates and try again.',
+  '132001': 'The template or its sample values do not match what Meta approved. Click Sync Status in Templates and try again.',
+  '131056': 'Meta rate limit reached temporarily. Please wait a minute and retry failed messages.',
+  '4': 'Meta rate limit reached temporarily. Please wait a minute and retry failed messages.',
+  '80007': 'Meta rate limit reached temporarily. Please wait a minute and retry failed messages.',
+  '130429': 'Too many messages sent at once. Pause briefly and retry.',
+};
+
+function formatMetaErrorFallback(
+  errObj: { message?: string; error_user_msg?: string },
+  fallback: string
+): string {
+  if (errObj.error_user_msg) return errObj.error_user_msg;
+  const realMessage = errObj.message ? errObj.message.replace(/\(#\d+\)\s*/g, '') : '';
+  if (!realMessage) return fallback;
+  return fallback !== DEFAULT_META_ERROR_FALLBACK
+    ? `${fallback} (Meta: ${realMessage})`
+    : realMessage;
+}
+
+export function translateMetaError(errPayload: unknown, fallback = DEFAULT_META_ERROR_FALLBACK): string {
   if (!errPayload || typeof errPayload !== 'object') return fallback;
   const errObj = (errPayload as { error?: { code?: number; error_subcode?: number; message?: string; error_user_msg?: string } }).error;
   if (!errObj) return fallback;
 
   const code = Number(errObj.code || 0);
   const subcode = Number(errObj.error_subcode || 0);
-
-  if (code === 190) {
-    return 'Your Access Token has expired or is invalid. Generate a new permanent token in Meta Business Settings and paste it in Connection settings.';
-  }
-  if (code === 100 && subcode === 33) {
-    return 'Your Phone Number ID or WABA ID was not found. Double-check both numbers in your Meta WhatsApp Developer Console.';
-  }
-  if (code === 100) {
-    return 'Meta rejected one of the fields sent. Please verify your Phone Number ID, WABA ID, and message text.';
-  }
-  if (code === 131047) {
-    return 'The 24-hour customer service window has expired. Please send an Approved Template to restart this conversation.';
-  }
-  if (code === 131026) {
-    return 'This phone number could not receive the message (not registered on WhatsApp or temporarily unavailable).';
-  }
-  if (code === 131051) {
-    return 'Unsupported message type for this recipient.';
-  }
-  if (code === 132000 || code === 132001) {
-    return 'The template or its sample values do not match what Meta approved. Click Sync Status in Templates and try again.';
-  }
-  if (code === 131056 || code === 4 || code === 80007) {
-    return 'Meta rate limit reached temporarily. Please wait a minute and retry failed messages.';
-  }
-  if (code === 130429) {
-    return 'Too many messages sent at once. Pause briefly and retry.';
-  }
-  if (errObj.error_user_msg) {
-    return errObj.error_user_msg;
-  }
-  const realMessage = errObj.message ? errObj.message.replace(/\(#\d+\)\s*/g, '') : '';
-  if (realMessage) {
-    if (fallback !== 'Meta could not complete this request.') {
-      return `${fallback} (Meta: ${realMessage})`;
-    }
-    return realMessage;
-  }
-  return fallback;
+  const known = META_ERROR_MESSAGES[`${code}:${subcode}`] || META_ERROR_MESSAGES[String(code)];
+  if (known) return known;
+  return formatMetaErrorFallback(errObj, fallback);
 }
 
 export async function testMetaConnection(overrides?: {
@@ -98,23 +92,36 @@ export async function testMetaConnection(overrides?: {
       return { ok: false, message: translateMetaError(data, 'Could not connect to Meta Cloud API.') };
     }
 
-    const displayPhone = (data as { display_phone_number?: string }).display_phone_number || '';
-    const verifiedName = (data as { verified_name?: string }).verified_name || '';
-
-    return {
-      ok: true,
-      displayPhone,
-      verifiedName,
-      message: verifiedName
-        ? `Connected to ${verifiedName}${displayPhone ? ` (${displayPhone})` : ''}.`
-        : 'Connected to Meta WhatsApp Cloud API successfully.',
-    };
+    return formatMetaConnectionSuccess(data);
   } catch (err) {
-    const msg = err instanceof Error && err.name === 'TimeoutError'
+    return formatMetaConnectionError(err);
+  }
+}
+
+function formatMetaConnectionSuccess(data: unknown): {
+  ok: true;
+  displayPhone: string;
+  verifiedName: string;
+  message: string;
+} {
+  const displayPhone = (data as { display_phone_number?: string }).display_phone_number || '';
+  const verifiedName = (data as { verified_name?: string }).verified_name || '';
+  return {
+    ok: true,
+    displayPhone,
+    verifiedName,
+    message: verifiedName
+      ? `Connected to ${verifiedName}${displayPhone ? ` (${displayPhone})` : ''}.`
+      : 'Connected to Meta WhatsApp Cloud API successfully.',
+  };
+}
+
+function formatMetaConnectionError(err: unknown): { ok: false; message: string } {
+  const message =
+    err instanceof Error && err.name === 'TimeoutError'
       ? 'Connection to Meta timed out. Please check your internet connection and try again.'
       : 'Could not reach Meta servers. Check your credentials, internet connection, and try again.';
-    return { ok: false, message: msg };
-  }
+  return { ok: false, message };
 }
 
 export async function sendTextMessage(
